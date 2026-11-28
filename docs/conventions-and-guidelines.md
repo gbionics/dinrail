@@ -47,6 +47,25 @@ public:
 
 As the `Simulation` interfaces are only meant to be used to implement a simulator, they are not handled by remappers, network wrapper server and network wrapper clients.
 
+### 2D profile sensors
+
+[`I2DProfileSensor`](../src/core/dinrail/I2DProfileSensor.h) returns aligned X/Z/intensity
+vectors and a `Stamp` for one acquisition. Coordinates are in metres; intensities
+retain the device's raw scale (NaN when unavailable). The latest profile size may
+vary, so use the returned vectors' size rather than assuming a fixed point count.
+
+[`I2DProfileSensorControl`](../src/core/dinrail/I2DProfileSensorControl.h) optionally
+adds idempotent `startAcquisition()`, `stopAcquisition()`, and
+`getAcquisitionState(ProfileSensorAcquisitionState&)`, which reports `Stopped` or
+`Acquiring`. Acquisition control may switch the sensor's laser;
+it is not a simulation interface or a network publication toggle. These interfaces
+have no simulation counterparts.
+
+The `dr_2d_profile_sensor_nws_yarp` and `dr_2d_profile_sensor_nwc_yarp` wrappers
+carry intensities with each profile and forward acquisition control over RPC.
+Read-only devices remain supported: acquisition calls return `Unimplemented`;
+without an attached device they return `FailedPrecondition`.
+
 ## Device plugins
 
 ### Device name

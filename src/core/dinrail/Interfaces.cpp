@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Generative Bionics S.R.L.
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include <dinrail/I2DProfileSensor.h>
+#include <dinrail/I2DProfileSensorControl.h>
 #include <dinrail/IAxisInfo.h>
 #include <dinrail/IBattery.h>
 #include <dinrail/IDevice.h>
@@ -26,6 +28,10 @@ IInteropPlugin::~IInteropPlugin() = default;
 IInterfaceAdapter::~IInterfaceAdapter() = default;
 
 IInterfaceView::~IInterfaceView() = default;
+
+I2DProfileSensor::~I2DProfileSensor() = default;
+
+I2DProfileSensorControl::~I2DProfileSensorControl() = default;
 
 IAxisInfo::~IAxisInfo() = default;
 
