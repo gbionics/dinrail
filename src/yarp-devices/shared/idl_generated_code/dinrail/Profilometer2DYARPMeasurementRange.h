@@ -27,20 +27,24 @@ public:
      * dinrail::StatusCode of the operation, Unavailable (14) by default to detect transport failures.
      */
     std::int32_t status_code{14};
-    double x_min{0.0};
-    double x_max{0.0};
     double z_min{0.0};
     double z_max{0.0};
+    double x_min_at_z_min{0.0};
+    double x_max_at_z_min{0.0};
+    double x_min_at_z_max{0.0};
+    double x_max_at_z_max{0.0};
 
     // Default constructor
     Profilometer2DYARPMeasurementRange() = default;
 
     // Constructor with field values
     Profilometer2DYARPMeasurementRange(const std::int32_t status_code,
-                                       const double x_min,
-                                       const double x_max,
                                        const double z_min,
-                                       const double z_max);
+                                       const double z_max,
+                                       const double x_min_at_z_min,
+                                       const double x_max_at_z_min,
+                                       const double x_min_at_z_max,
+                                       const double x_max_at_z_max);
 
     // Read structure on a Wire
     bool read(yarp::os::idl::WireReader& reader) override;
@@ -67,18 +71,6 @@ private:
     bool nested_read_status_code(yarp::os::idl::WireReader& reader);
     bool nested_write_status_code(const yarp::os::idl::WireWriter& writer) const;
 
-    // read/write x_min field
-    bool read_x_min(yarp::os::idl::WireReader& reader);
-    bool write_x_min(const yarp::os::idl::WireWriter& writer) const;
-    bool nested_read_x_min(yarp::os::idl::WireReader& reader);
-    bool nested_write_x_min(const yarp::os::idl::WireWriter& writer) const;
-
-    // read/write x_max field
-    bool read_x_max(yarp::os::idl::WireReader& reader);
-    bool write_x_max(const yarp::os::idl::WireWriter& writer) const;
-    bool nested_read_x_max(yarp::os::idl::WireReader& reader);
-    bool nested_write_x_max(const yarp::os::idl::WireWriter& writer) const;
-
     // read/write z_min field
     bool read_z_min(yarp::os::idl::WireReader& reader);
     bool write_z_min(const yarp::os::idl::WireWriter& writer) const;
@@ -90,6 +82,30 @@ private:
     bool write_z_max(const yarp::os::idl::WireWriter& writer) const;
     bool nested_read_z_max(yarp::os::idl::WireReader& reader);
     bool nested_write_z_max(const yarp::os::idl::WireWriter& writer) const;
+
+    // read/write x_min_at_z_min field
+    bool read_x_min_at_z_min(yarp::os::idl::WireReader& reader);
+    bool write_x_min_at_z_min(const yarp::os::idl::WireWriter& writer) const;
+    bool nested_read_x_min_at_z_min(yarp::os::idl::WireReader& reader);
+    bool nested_write_x_min_at_z_min(const yarp::os::idl::WireWriter& writer) const;
+
+    // read/write x_max_at_z_min field
+    bool read_x_max_at_z_min(yarp::os::idl::WireReader& reader);
+    bool write_x_max_at_z_min(const yarp::os::idl::WireWriter& writer) const;
+    bool nested_read_x_max_at_z_min(yarp::os::idl::WireReader& reader);
+    bool nested_write_x_max_at_z_min(const yarp::os::idl::WireWriter& writer) const;
+
+    // read/write x_min_at_z_max field
+    bool read_x_min_at_z_max(yarp::os::idl::WireReader& reader);
+    bool write_x_min_at_z_max(const yarp::os::idl::WireWriter& writer) const;
+    bool nested_read_x_min_at_z_max(yarp::os::idl::WireReader& reader);
+    bool nested_write_x_min_at_z_max(const yarp::os::idl::WireWriter& writer) const;
+
+    // read/write x_max_at_z_max field
+    bool read_x_max_at_z_max(yarp::os::idl::WireReader& reader);
+    bool write_x_max_at_z_max(const yarp::os::idl::WireWriter& writer) const;
+    bool nested_read_x_max_at_z_max(yarp::os::idl::WireReader& reader);
+    bool nested_write_x_max_at_z_max(const yarp::os::idl::WireWriter& writer) const;
 };
 
 } // namespace dinrail

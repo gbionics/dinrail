@@ -175,10 +175,12 @@ dinrail::Status DinRailProfilometer2DNWCYarp::getProfileMeasurementRange(
     const auto status = fromWire(reply.status_code);
     if (status.ok())
     {
-        range.xMin = reply.x_min;
-        range.xMax = reply.x_max;
         range.zMin = reply.z_min;
         range.zMax = reply.z_max;
+        range.xMinAtZMin = reply.x_min_at_z_min;
+        range.xMaxAtZMin = reply.x_max_at_z_min;
+        range.xMinAtZMax = reply.x_min_at_z_max;
+        range.xMaxAtZMax = reply.x_max_at_z_max;
     }
     return status;
 }

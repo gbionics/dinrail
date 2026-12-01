@@ -273,7 +273,7 @@ public:
     static constexpr const char* s_tag{"getProfileMeasurementRangeRPC"};
     static constexpr size_t s_tag_len{1};
     static constexpr size_t s_cmd_len{1};
-    static constexpr size_t s_reply_len{5};
+    static constexpr size_t s_reply_len{7};
     static constexpr const char* s_prototype{"Profilometer2DYARPMeasurementRange Profilometer2DYARPRPC::getProfileMeasurementRangeRPC()"};
     static constexpr const char* s_help{""};
 };

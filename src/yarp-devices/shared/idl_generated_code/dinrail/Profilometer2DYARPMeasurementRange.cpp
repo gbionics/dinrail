@@ -14,16 +14,20 @@ namespace dinrail {
 
 // Constructor with field values
 Profilometer2DYARPMeasurementRange::Profilometer2DYARPMeasurementRange(const std::int32_t status_code,
-                                                                       const double x_min,
-                                                                       const double x_max,
                                                                        const double z_min,
-                                                                       const double z_max) :
+                                                                       const double z_max,
+                                                                       const double x_min_at_z_min,
+                                                                       const double x_max_at_z_min,
+                                                                       const double x_min_at_z_max,
+                                                                       const double x_max_at_z_max) :
         WirePortable(),
         status_code(status_code),
-        x_min(x_min),
-        x_max(x_max),
         z_min(z_min),
-        z_max(z_max)
+        z_max(z_max),
+        x_min_at_z_min(x_min_at_z_min),
+        x_max_at_z_min(x_max_at_z_min),
+        x_min_at_z_max(x_min_at_z_max),
+        x_max_at_z_max(x_max_at_z_max)
 {
 }
 
@@ -33,16 +37,22 @@ bool Profilometer2DYARPMeasurementRange::read(yarp::os::idl::WireReader& reader)
     if (!read_status_code(reader)) {
         return false;
     }
-    if (!read_x_min(reader)) {
-        return false;
-    }
-    if (!read_x_max(reader)) {
-        return false;
-    }
     if (!read_z_min(reader)) {
         return false;
     }
     if (!read_z_max(reader)) {
+        return false;
+    }
+    if (!read_x_min_at_z_min(reader)) {
+        return false;
+    }
+    if (!read_x_max_at_z_min(reader)) {
+        return false;
+    }
+    if (!read_x_min_at_z_max(reader)) {
+        return false;
+    }
+    if (!read_x_max_at_z_max(reader)) {
         return false;
     }
     if (reader.isError()) {
@@ -55,7 +65,7 @@ bool Profilometer2DYARPMeasurementRange::read(yarp::os::idl::WireReader& reader)
 bool Profilometer2DYARPMeasurementRange::read(yarp::os::ConnectionReader& connection)
 {
     yarp::os::idl::WireReader reader(connection);
-    if (!reader.readListHeader(5)) {
+    if (!reader.readListHeader(7)) {
         return false;
     }
     if (!read(reader)) {
@@ -70,16 +80,22 @@ bool Profilometer2DYARPMeasurementRange::write(const yarp::os::idl::WireWriter& 
     if (!write_status_code(writer)) {
         return false;
     }
-    if (!write_x_min(writer)) {
-        return false;
-    }
-    if (!write_x_max(writer)) {
-        return false;
-    }
     if (!write_z_min(writer)) {
         return false;
     }
     if (!write_z_max(writer)) {
+        return false;
+    }
+    if (!write_x_min_at_z_min(writer)) {
+        return false;
+    }
+    if (!write_x_max_at_z_min(writer)) {
+        return false;
+    }
+    if (!write_x_min_at_z_max(writer)) {
+        return false;
+    }
+    if (!write_x_max_at_z_max(writer)) {
         return false;
     }
     if (writer.isError()) {
@@ -92,7 +108,7 @@ bool Profilometer2DYARPMeasurementRange::write(const yarp::os::idl::WireWriter& 
 bool Profilometer2DYARPMeasurementRange::write(yarp::os::ConnectionWriter& connection) const
 {
     yarp::os::idl::WireWriter writer(connection);
-    if (!writer.writeListHeader(5)) {
+    if (!writer.writeListHeader(7)) {
         return false;
     }
     if (!write(writer)) {
@@ -142,98 +158,6 @@ bool Profilometer2DYARPMeasurementRange::nested_read_status_code(yarp::os::idl::
 bool Profilometer2DYARPMeasurementRange::nested_write_status_code(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writer.writeI32(status_code)) {
-        return false;
-    }
-    return true;
-}
-
-// read x_min field
-bool Profilometer2DYARPMeasurementRange::read_x_min(yarp::os::idl::WireReader& reader)
-{
-    if (reader.noMore()) {
-        reader.fail();
-        return false;
-    }
-    if (!reader.readFloat64(x_min)) {
-        reader.fail();
-        return false;
-    }
-    return true;
-}
-
-// write x_min field
-bool Profilometer2DYARPMeasurementRange::write_x_min(const yarp::os::idl::WireWriter& writer) const
-{
-    if (!writer.writeFloat64(x_min)) {
-        return false;
-    }
-    return true;
-}
-
-// read (nested) x_min field
-bool Profilometer2DYARPMeasurementRange::nested_read_x_min(yarp::os::idl::WireReader& reader)
-{
-    if (reader.noMore()) {
-        reader.fail();
-        return false;
-    }
-    if (!reader.readFloat64(x_min)) {
-        reader.fail();
-        return false;
-    }
-    return true;
-}
-
-// write (nested) x_min field
-bool Profilometer2DYARPMeasurementRange::nested_write_x_min(const yarp::os::idl::WireWriter& writer) const
-{
-    if (!writer.writeFloat64(x_min)) {
-        return false;
-    }
-    return true;
-}
-
-// read x_max field
-bool Profilometer2DYARPMeasurementRange::read_x_max(yarp::os::idl::WireReader& reader)
-{
-    if (reader.noMore()) {
-        reader.fail();
-        return false;
-    }
-    if (!reader.readFloat64(x_max)) {
-        reader.fail();
-        return false;
-    }
-    return true;
-}
-
-// write x_max field
-bool Profilometer2DYARPMeasurementRange::write_x_max(const yarp::os::idl::WireWriter& writer) const
-{
-    if (!writer.writeFloat64(x_max)) {
-        return false;
-    }
-    return true;
-}
-
-// read (nested) x_max field
-bool Profilometer2DYARPMeasurementRange::nested_read_x_max(yarp::os::idl::WireReader& reader)
-{
-    if (reader.noMore()) {
-        reader.fail();
-        return false;
-    }
-    if (!reader.readFloat64(x_max)) {
-        reader.fail();
-        return false;
-    }
-    return true;
-}
-
-// write (nested) x_max field
-bool Profilometer2DYARPMeasurementRange::nested_write_x_max(const yarp::os::idl::WireWriter& writer) const
-{
-    if (!writer.writeFloat64(x_max)) {
         return false;
     }
     return true;
@@ -326,6 +250,190 @@ bool Profilometer2DYARPMeasurementRange::nested_read_z_max(yarp::os::idl::WireRe
 bool Profilometer2DYARPMeasurementRange::nested_write_z_max(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writer.writeFloat64(z_max)) {
+        return false;
+    }
+    return true;
+}
+
+// read x_min_at_z_min field
+bool Profilometer2DYARPMeasurementRange::read_x_min_at_z_min(yarp::os::idl::WireReader& reader)
+{
+    if (reader.noMore()) {
+        reader.fail();
+        return false;
+    }
+    if (!reader.readFloat64(x_min_at_z_min)) {
+        reader.fail();
+        return false;
+    }
+    return true;
+}
+
+// write x_min_at_z_min field
+bool Profilometer2DYARPMeasurementRange::write_x_min_at_z_min(const yarp::os::idl::WireWriter& writer) const
+{
+    if (!writer.writeFloat64(x_min_at_z_min)) {
+        return false;
+    }
+    return true;
+}
+
+// read (nested) x_min_at_z_min field
+bool Profilometer2DYARPMeasurementRange::nested_read_x_min_at_z_min(yarp::os::idl::WireReader& reader)
+{
+    if (reader.noMore()) {
+        reader.fail();
+        return false;
+    }
+    if (!reader.readFloat64(x_min_at_z_min)) {
+        reader.fail();
+        return false;
+    }
+    return true;
+}
+
+// write (nested) x_min_at_z_min field
+bool Profilometer2DYARPMeasurementRange::nested_write_x_min_at_z_min(const yarp::os::idl::WireWriter& writer) const
+{
+    if (!writer.writeFloat64(x_min_at_z_min)) {
+        return false;
+    }
+    return true;
+}
+
+// read x_max_at_z_min field
+bool Profilometer2DYARPMeasurementRange::read_x_max_at_z_min(yarp::os::idl::WireReader& reader)
+{
+    if (reader.noMore()) {
+        reader.fail();
+        return false;
+    }
+    if (!reader.readFloat64(x_max_at_z_min)) {
+        reader.fail();
+        return false;
+    }
+    return true;
+}
+
+// write x_max_at_z_min field
+bool Profilometer2DYARPMeasurementRange::write_x_max_at_z_min(const yarp::os::idl::WireWriter& writer) const
+{
+    if (!writer.writeFloat64(x_max_at_z_min)) {
+        return false;
+    }
+    return true;
+}
+
+// read (nested) x_max_at_z_min field
+bool Profilometer2DYARPMeasurementRange::nested_read_x_max_at_z_min(yarp::os::idl::WireReader& reader)
+{
+    if (reader.noMore()) {
+        reader.fail();
+        return false;
+    }
+    if (!reader.readFloat64(x_max_at_z_min)) {
+        reader.fail();
+        return false;
+    }
+    return true;
+}
+
+// write (nested) x_max_at_z_min field
+bool Profilometer2DYARPMeasurementRange::nested_write_x_max_at_z_min(const yarp::os::idl::WireWriter& writer) const
+{
+    if (!writer.writeFloat64(x_max_at_z_min)) {
+        return false;
+    }
+    return true;
+}
+
+// read x_min_at_z_max field
+bool Profilometer2DYARPMeasurementRange::read_x_min_at_z_max(yarp::os::idl::WireReader& reader)
+{
+    if (reader.noMore()) {
+        reader.fail();
+        return false;
+    }
+    if (!reader.readFloat64(x_min_at_z_max)) {
+        reader.fail();
+        return false;
+    }
+    return true;
+}
+
+// write x_min_at_z_max field
+bool Profilometer2DYARPMeasurementRange::write_x_min_at_z_max(const yarp::os::idl::WireWriter& writer) const
+{
+    if (!writer.writeFloat64(x_min_at_z_max)) {
+        return false;
+    }
+    return true;
+}
+
+// read (nested) x_min_at_z_max field
+bool Profilometer2DYARPMeasurementRange::nested_read_x_min_at_z_max(yarp::os::idl::WireReader& reader)
+{
+    if (reader.noMore()) {
+        reader.fail();
+        return false;
+    }
+    if (!reader.readFloat64(x_min_at_z_max)) {
+        reader.fail();
+        return false;
+    }
+    return true;
+}
+
+// write (nested) x_min_at_z_max field
+bool Profilometer2DYARPMeasurementRange::nested_write_x_min_at_z_max(const yarp::os::idl::WireWriter& writer) const
+{
+    if (!writer.writeFloat64(x_min_at_z_max)) {
+        return false;
+    }
+    return true;
+}
+
+// read x_max_at_z_max field
+bool Profilometer2DYARPMeasurementRange::read_x_max_at_z_max(yarp::os::idl::WireReader& reader)
+{
+    if (reader.noMore()) {
+        reader.fail();
+        return false;
+    }
+    if (!reader.readFloat64(x_max_at_z_max)) {
+        reader.fail();
+        return false;
+    }
+    return true;
+}
+
+// write x_max_at_z_max field
+bool Profilometer2DYARPMeasurementRange::write_x_max_at_z_max(const yarp::os::idl::WireWriter& writer) const
+{
+    if (!writer.writeFloat64(x_max_at_z_max)) {
+        return false;
+    }
+    return true;
+}
+
+// read (nested) x_max_at_z_max field
+bool Profilometer2DYARPMeasurementRange::nested_read_x_max_at_z_max(yarp::os::idl::WireReader& reader)
+{
+    if (reader.noMore()) {
+        reader.fail();
+        return false;
+    }
+    if (!reader.readFloat64(x_max_at_z_max)) {
+        reader.fail();
+        return false;
+    }
+    return true;
+}
+
+// write (nested) x_max_at_z_max field
+bool Profilometer2DYARPMeasurementRange::nested_write_x_max_at_z_max(const yarp::os::idl::WireWriter& writer) const
+{
+    if (!writer.writeFloat64(x_max_at_z_max)) {
         return false;
     }
     return true;

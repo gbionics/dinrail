@@ -5,7 +5,7 @@
 
 namespace yarp dinrail
 
-const i16 protocol_version = 1;
+const i16 protocol_version = 2;
 
 /**
  * Profile streamed by dr_profilometer2d_nws_yarp on its <name>/data:o port.
@@ -43,10 +43,12 @@ struct Profilometer2DYARPMeasurementRange
 {
   /** dinrail::StatusCode of the operation, Unavailable (14) by default to detect transport failures. */
   1: i32 status_code = 14;
-  2: double x_min;
-  3: double x_max;
-  4: double z_min;
-  5: double z_max;
+  2: double z_min;
+  3: double z_max;
+  4: double x_min_at_z_min;
+  5: double x_max_at_z_min;
+  6: double x_min_at_z_max;
+  7: double x_max_at_z_max;
 }
 
 struct Profilometer2DYARPStatus

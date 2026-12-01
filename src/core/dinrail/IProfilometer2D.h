@@ -36,17 +36,26 @@ enum class Profilometer2DStatus : int
 };
 
 /**
- * @brief Measurement range of a 2D profile sensor, in metres.
+ * @brief Trapezoidal bounds of profile coordinates that the sensor can measure, in metres.
  *
- * `x` is the coordinate along the projected laser line, while `z` is the
- * coordinate along the measurement (depth) axis of the sensor.
+ * The bounds use the same frame as the coordinates returned by getProfile(). `x` is
+ * along the projected laser line and `z` is along the measurement axis. The two x
+ * bounds at each z plane define the four vertices of the measurable trapezoid; its
+ * lateral boundaries are assumed to vary linearly between zMin and zMax.
  */
 struct Profilometer2DMeasurementRange
 {
-    double xMin{0.0};
-    double xMax{0.0};
+     /** Smallest measurable z coordinate, in metres. */
     double zMin{0.0};
     double zMax{0.0};
+     /** Smallest measurable x coordinate at zMin, in metres. */
+     double xMinAtZMin{0.0};
+     /** Largest measurable x coordinate at zMin, in metres. */
+     double xMaxAtZMin{0.0};
+     /** Smallest measurable x coordinate at zMax, in metres. */
+     double xMinAtZMax{0.0};
+     /** Largest measurable x coordinate at zMax, in metres. */
+     double xMaxAtZMax{0.0};
 };
 
 /**
@@ -96,7 +105,11 @@ public:
     virtual Status getProfileSize(std::size_t& size) = 0;
 
     /**
-     * @brief Get the measurement range of the sensor.
+    * @brief Get the trapezoidal coordinate-space bounds of the sensor's measurable profile.
+    *
+    * The bounds are in metres and in the same frame as the coordinates returned by
+    * getProfile(). The x bounds are reported at both z planes, allowing the field of
+    * view to widen or narrow with distance.
      * @param range Output variable receiving the measurement range, in metres.
      * @return The outcome of the operation.
      */

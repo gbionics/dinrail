@@ -14,7 +14,7 @@
 
 namespace dinrail {
 
-constexpr std::int16_t protocol_version = 1;
+constexpr std::int16_t protocol_version = 2;
 
 } // namespace dinrail
 

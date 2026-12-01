@@ -267,9 +267,11 @@ DinRailProfilometer2DNWSYarp::getProfileMeasurementRangeRPC()
     }
     dinrail::Profilometer2DMeasurementRange range;
     reply.status_code = toWire(m_sensor->getProfileMeasurementRange(range).code());
-    reply.x_min = range.xMin;
-    reply.x_max = range.xMax;
     reply.z_min = range.zMin;
     reply.z_max = range.zMax;
+    reply.x_min_at_z_min = range.xMinAtZMin;
+    reply.x_max_at_z_min = range.xMaxAtZMin;
+    reply.x_min_at_z_max = range.xMinAtZMax;
+    reply.x_max_at_z_max = range.xMaxAtZMax;
     return reply;
 }

@@ -61,7 +61,12 @@ public:
     dinrail::Status
     getProfileMeasurementRange(dinrail::Profilometer2DMeasurementRange& range) override
     {
-        range = {-0.1, 0.1, 0.05, 0.3};
+        range = {.zMin = 0.05,
+             .zMax = 0.3,
+             .xMinAtZMin = -0.1,
+             .xMaxAtZMin = 0.1,
+             .xMinAtZMax = -0.2,
+             .xMaxAtZMax = 0.2};
         return dinrail::OkStatus();
     }
     dinrail::Status getProfile(dinrail::VectorProxy<double>::Ref x,
@@ -242,10 +247,12 @@ TEST_CASE("dev::DinRailProfilometer2DNWCYarpTest", "[yarp::dev]")
 
     dinrail::Profilometer2DMeasurementRange range;
     REQUIRE(sensor->getProfileMeasurementRange(range).ok());
-    CHECK(range.xMin == -0.1);
-    CHECK(range.xMax == 0.1);
     CHECK(range.zMin == 0.05);
     CHECK(range.zMax == 0.3);
+    CHECK(range.xMinAtZMin == -0.1);
+    CHECK(range.xMaxAtZMin == 0.1);
+    CHECK(range.xMinAtZMax == -0.2);
+    CHECK(range.xMaxAtZMax == 0.2);
 
     std::vector<double> x;
     std::vector<double> z;
