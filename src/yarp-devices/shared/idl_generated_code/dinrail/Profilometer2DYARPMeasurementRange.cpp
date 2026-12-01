@@ -14,10 +14,10 @@ namespace dinrail {
 
 // Constructor with field values
 Profilometer2DYARPMeasurementRange::Profilometer2DYARPMeasurementRange(const std::int32_t status_code,
-                                                                         const double x_min,
-                                                                         const double x_max,
-                                                                         const double z_min,
-                                                                         const double z_max) :
+                                                                       const double x_min,
+                                                                       const double x_max,
+                                                                       const double z_min,
+                                                                       const double z_max) :
         WirePortable(),
         status_code(status_code),
         x_min(x_min),

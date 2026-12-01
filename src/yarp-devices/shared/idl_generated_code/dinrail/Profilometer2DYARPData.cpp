@@ -14,12 +14,12 @@ namespace dinrail {
 
 // Constructor with field values
 Profilometer2DYARPData::Profilometer2DYARPData(const std::int32_t profile_status_code,
-                                                 const std::int32_t sensor_status,
-                                                 const std::vector<double>& x,
-                                                 const std::vector<double>& z,
-                                                 const std::int64_t timestamp_ns,
-                                                 const std::int32_t sequence_number,
-                                                 const std::vector<double>& intensity) :
+                                               const std::int32_t sensor_status,
+                                               const std::vector<double>& x,
+                                               const std::vector<double>& z,
+                                               const std::int64_t timestamp_ns,
+                                               const std::int32_t sequence_number,
+                                               const std::vector<double>& intensity) :
         WirePortable(),
         profile_status_code(profile_status_code),
         sensor_status(sensor_status),

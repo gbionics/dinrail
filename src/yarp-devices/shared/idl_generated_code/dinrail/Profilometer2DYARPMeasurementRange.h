@@ -8,8 +8,8 @@
 // This is an automatically generated file.
 // It could get re-generated if the ALLOW_IDL_GENERATION flag is on.
 
-#ifndef YARP_THRIFT_GENERATOR_STRUCT_PROFILOMETER2D2DYARPMEASUREMENTRANGE_H
-#define YARP_THRIFT_GENERATOR_STRUCT_PROFILOMETER2D2DYARPMEASUREMENTRANGE_H
+#ifndef YARP_THRIFT_GENERATOR_STRUCT_PROFILOMETER2DYARPMEASUREMENTRANGE_H
+#define YARP_THRIFT_GENERATOR_STRUCT_PROFILOMETER2DYARPMEASUREMENTRANGE_H
 
 #include <yarp/os/Wire.h>
 #include <yarp/os/idl/WireTypes.h>
@@ -37,10 +37,10 @@ public:
 
     // Constructor with field values
     Profilometer2DYARPMeasurementRange(const std::int32_t status_code,
-                                        const double x_min,
-                                        const double x_max,
-                                        const double z_min,
-                                        const double z_max);
+                                       const double x_min,
+                                       const double x_max,
+                                       const double z_min,
+                                       const double z_max);
 
     // Read structure on a Wire
     bool read(yarp::os::idl::WireReader& reader) override;
@@ -94,4 +94,4 @@ private:
 
 } // namespace dinrail
 
-#endif // YARP_THRIFT_GENERATOR_STRUCT_PROFILOMETER2D2DYARPMEASUREMENTRANGE_H
+#endif // YARP_THRIFT_GENERATOR_STRUCT_PROFILOMETER2DYARPMEASUREMENTRANGE_H

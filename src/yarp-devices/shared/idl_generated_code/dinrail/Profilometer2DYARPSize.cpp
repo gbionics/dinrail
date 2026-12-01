@@ -14,7 +14,7 @@ namespace dinrail {
 
 // Constructor with field values
 Profilometer2DYARPSize::Profilometer2DYARPSize(const std::int32_t status_code,
-                                                 const std::int64_t size) :
+                                               const std::int64_t size) :
         WirePortable(),
         status_code(status_code),
         size(size)

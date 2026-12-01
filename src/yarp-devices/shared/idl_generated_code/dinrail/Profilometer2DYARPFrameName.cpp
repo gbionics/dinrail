@@ -14,7 +14,7 @@ namespace dinrail {
 
 // Constructor with field values
 Profilometer2DYARPFrameName::Profilometer2DYARPFrameName(const std::int32_t status_code,
-                                                           const std::string& frame_name) :
+                                                         const std::string& frame_name) :
         WirePortable(),
         status_code(status_code),
         frame_name(frame_name)

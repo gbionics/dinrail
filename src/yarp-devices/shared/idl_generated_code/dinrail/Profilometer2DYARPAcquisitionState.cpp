@@ -14,7 +14,7 @@ namespace dinrail {
 
 // Constructor with field values
 Profilometer2DYARPAcquisitionState::Profilometer2DYARPAcquisitionState(const std::int32_t status_code,
-                                                                         const bool acquiring) :
+                                                                       const bool acquiring) :
         WirePortable(),
         status_code(status_code),
         acquiring(acquiring)

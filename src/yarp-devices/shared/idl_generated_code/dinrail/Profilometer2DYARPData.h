@@ -8,8 +8,8 @@
 // This is an automatically generated file.
 // It could get re-generated if the ALLOW_IDL_GENERATION flag is on.
 
-#ifndef YARP_THRIFT_GENERATOR_STRUCT_PROFILOMETER2D2DYARPDATA_H
-#define YARP_THRIFT_GENERATOR_STRUCT_PROFILOMETER2D2DYARPDATA_H
+#ifndef YARP_THRIFT_GENERATOR_STRUCT_PROFILOMETER2DYARPDATA_H
+#define YARP_THRIFT_GENERATOR_STRUCT_PROFILOMETER2DYARPDATA_H
 
 #include <yarp/os/Wire.h>
 #include <yarp/os/idl/WireTypes.h>
@@ -51,12 +51,12 @@ public:
 
     // Constructor with field values
     Profilometer2DYARPData(const std::int32_t profile_status_code,
-                            const std::int32_t sensor_status,
-                            const std::vector<double>& x,
-                            const std::vector<double>& z,
-                            const std::int64_t timestamp_ns,
-                            const std::int32_t sequence_number,
-                            const std::vector<double>& intensity);
+                           const std::int32_t sensor_status,
+                           const std::vector<double>& x,
+                           const std::vector<double>& z,
+                           const std::int64_t timestamp_ns,
+                           const std::int32_t sequence_number,
+                           const std::vector<double>& intensity);
 
     // Read structure on a Wire
     bool read(yarp::os::idl::WireReader& reader) override;
@@ -122,4 +122,4 @@ private:
 
 } // namespace dinrail
 
-#endif // YARP_THRIFT_GENERATOR_STRUCT_PROFILOMETER2D2DYARPDATA_H
+#endif // YARP_THRIFT_GENERATOR_STRUCT_PROFILOMETER2DYARPDATA_H
