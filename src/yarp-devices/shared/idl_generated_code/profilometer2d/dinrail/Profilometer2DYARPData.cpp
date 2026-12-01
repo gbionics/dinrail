@@ -13,27 +13,33 @@
 namespace dinrail {
 
 // Constructor with field values
-Profilometer2DYARPData::Profilometer2DYARPData(const std::int32_t profile_status_code,
+Profilometer2DYARPData::Profilometer2DYARPData(const std::int64_t timestamp_ns,
+                                               const std::int32_t sequence_number,
+                                               const std::int32_t profile_status_code,
                                                const std::int32_t sensor_status,
                                                const std::vector<double>& x,
                                                const std::vector<double>& z,
-                                               const std::vector<double>& intensity,
-                                               const std::int64_t timestamp_ns,
-                                               const std::int32_t sequence_number) :
+                                               const std::vector<double>& intensity) :
         WirePortable(),
+        timestamp_ns(timestamp_ns),
+        sequence_number(sequence_number),
         profile_status_code(profile_status_code),
         sensor_status(sensor_status),
         x(x),
         z(z),
-        intensity(intensity),
-        timestamp_ns(timestamp_ns),
-        sequence_number(sequence_number)
+        intensity(intensity)
 {
 }
 
 // Read structure on a Wire
 bool Profilometer2DYARPData::read(yarp::os::idl::WireReader& reader)
 {
+    if (!read_timestamp_ns(reader)) {
+        return false;
+    }
+    if (!read_sequence_number(reader)) {
+        return false;
+    }
     if (!read_profile_status_code(reader)) {
         return false;
     }
@@ -47,12 +53,6 @@ bool Profilometer2DYARPData::read(yarp::os::idl::WireReader& reader)
         return false;
     }
     if (!read_intensity(reader)) {
-        return false;
-    }
-    if (!read_timestamp_ns(reader)) {
-        return false;
-    }
-    if (!read_sequence_number(reader)) {
         return false;
     }
     if (reader.isError()) {
@@ -77,6 +77,12 @@ bool Profilometer2DYARPData::read(yarp::os::ConnectionReader& connection)
 // Write structure on a Wire
 bool Profilometer2DYARPData::write(const yarp::os::idl::WireWriter& writer) const
 {
+    if (!write_timestamp_ns(writer)) {
+        return false;
+    }
+    if (!write_sequence_number(writer)) {
+        return false;
+    }
     if (!write_profile_status_code(writer)) {
         return false;
     }
@@ -90,12 +96,6 @@ bool Profilometer2DYARPData::write(const yarp::os::idl::WireWriter& writer) cons
         return false;
     }
     if (!write_intensity(writer)) {
-        return false;
-    }
-    if (!write_timestamp_ns(writer)) {
-        return false;
-    }
-    if (!write_sequence_number(writer)) {
         return false;
     }
     if (writer.isError()) {
@@ -125,6 +125,98 @@ std::string Profilometer2DYARPData::toString() const
         return {};
     }
     return b.toString();
+}
+
+// read timestamp_ns field
+bool Profilometer2DYARPData::read_timestamp_ns(yarp::os::idl::WireReader& reader)
+{
+    if (reader.noMore()) {
+        reader.fail();
+        return false;
+    }
+    if (!reader.readI64(timestamp_ns)) {
+        reader.fail();
+        return false;
+    }
+    return true;
+}
+
+// write timestamp_ns field
+bool Profilometer2DYARPData::write_timestamp_ns(const yarp::os::idl::WireWriter& writer) const
+{
+    if (!writer.writeI64(timestamp_ns)) {
+        return false;
+    }
+    return true;
+}
+
+// read (nested) timestamp_ns field
+bool Profilometer2DYARPData::nested_read_timestamp_ns(yarp::os::idl::WireReader& reader)
+{
+    if (reader.noMore()) {
+        reader.fail();
+        return false;
+    }
+    if (!reader.readI64(timestamp_ns)) {
+        reader.fail();
+        return false;
+    }
+    return true;
+}
+
+// write (nested) timestamp_ns field
+bool Profilometer2DYARPData::nested_write_timestamp_ns(const yarp::os::idl::WireWriter& writer) const
+{
+    if (!writer.writeI64(timestamp_ns)) {
+        return false;
+    }
+    return true;
+}
+
+// read sequence_number field
+bool Profilometer2DYARPData::read_sequence_number(yarp::os::idl::WireReader& reader)
+{
+    if (reader.noMore()) {
+        reader.fail();
+        return false;
+    }
+    if (!reader.readI32(sequence_number)) {
+        reader.fail();
+        return false;
+    }
+    return true;
+}
+
+// write sequence_number field
+bool Profilometer2DYARPData::write_sequence_number(const yarp::os::idl::WireWriter& writer) const
+{
+    if (!writer.writeI32(sequence_number)) {
+        return false;
+    }
+    return true;
+}
+
+// read (nested) sequence_number field
+bool Profilometer2DYARPData::nested_read_sequence_number(yarp::os::idl::WireReader& reader)
+{
+    if (reader.noMore()) {
+        reader.fail();
+        return false;
+    }
+    if (!reader.readI32(sequence_number)) {
+        reader.fail();
+        return false;
+    }
+    return true;
+}
+
+// write (nested) sequence_number field
+bool Profilometer2DYARPData::nested_write_sequence_number(const yarp::os::idl::WireWriter& writer) const
+{
+    if (!writer.writeI32(sequence_number)) {
+        return false;
+    }
+    return true;
 }
 
 // read profile_status_code field
@@ -434,98 +526,6 @@ bool Profilometer2DYARPData::nested_write_intensity(const yarp::os::idl::WireWri
         return false;
     }
     if (!writer.writeListEnd()) {
-        return false;
-    }
-    return true;
-}
-
-// read timestamp_ns field
-bool Profilometer2DYARPData::read_timestamp_ns(yarp::os::idl::WireReader& reader)
-{
-    if (reader.noMore()) {
-        reader.fail();
-        return false;
-    }
-    if (!reader.readI64(timestamp_ns)) {
-        reader.fail();
-        return false;
-    }
-    return true;
-}
-
-// write timestamp_ns field
-bool Profilometer2DYARPData::write_timestamp_ns(const yarp::os::idl::WireWriter& writer) const
-{
-    if (!writer.writeI64(timestamp_ns)) {
-        return false;
-    }
-    return true;
-}
-
-// read (nested) timestamp_ns field
-bool Profilometer2DYARPData::nested_read_timestamp_ns(yarp::os::idl::WireReader& reader)
-{
-    if (reader.noMore()) {
-        reader.fail();
-        return false;
-    }
-    if (!reader.readI64(timestamp_ns)) {
-        reader.fail();
-        return false;
-    }
-    return true;
-}
-
-// write (nested) timestamp_ns field
-bool Profilometer2DYARPData::nested_write_timestamp_ns(const yarp::os::idl::WireWriter& writer) const
-{
-    if (!writer.writeI64(timestamp_ns)) {
-        return false;
-    }
-    return true;
-}
-
-// read sequence_number field
-bool Profilometer2DYARPData::read_sequence_number(yarp::os::idl::WireReader& reader)
-{
-    if (reader.noMore()) {
-        reader.fail();
-        return false;
-    }
-    if (!reader.readI32(sequence_number)) {
-        reader.fail();
-        return false;
-    }
-    return true;
-}
-
-// write sequence_number field
-bool Profilometer2DYARPData::write_sequence_number(const yarp::os::idl::WireWriter& writer) const
-{
-    if (!writer.writeI32(sequence_number)) {
-        return false;
-    }
-    return true;
-}
-
-// read (nested) sequence_number field
-bool Profilometer2DYARPData::nested_read_sequence_number(yarp::os::idl::WireReader& reader)
-{
-    if (reader.noMore()) {
-        reader.fail();
-        return false;
-    }
-    if (!reader.readI32(sequence_number)) {
-        reader.fail();
-        return false;
-    }
-    return true;
-}
-
-// write (nested) sequence_number field
-bool Profilometer2DYARPData::nested_write_sequence_number(const yarp::os::idl::WireWriter& writer) const
-{
-    if (!writer.writeI32(sequence_number)) {
         return false;
     }
     return true;

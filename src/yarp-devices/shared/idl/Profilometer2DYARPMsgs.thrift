@@ -12,17 +12,17 @@ const i16 protocol_version = 1;
  */
 struct Profilometer2DYARPData
 {
-  /** dinrail::StatusCode returned by IProfilometer2D::getProfile. */
-  1: i32 profile_status_code = 14;
-  /** dinrail::Profilometer2DStatus of the sensor, Unknown (5) by default. */
-  2: i32 sensor_status = 5;
-  3: list<double> x;
-  4: list<double> z;
-  /** Raw per-point intensity on the device-dependent scale, same size as x and z. */
-  5: list<double> intensity;
   /** Timestamp of the profile, in nanoseconds. */
-  6: i64 timestamp_ns;
-  7: i32 sequence_number;
+  1: i64 timestamp_ns;
+  2: i32 sequence_number;
+  /** dinrail::StatusCode returned by IProfilometer2D::getProfile. */
+  3: i32 profile_status_code = 14;
+  /** dinrail::Profilometer2DStatus of the sensor, Unknown (5) by default. */
+  4: i32 sensor_status = 5;
+  5: list<double> x;
+  6: list<double> z;
+  /** Raw per-point intensity on the device-dependent scale, same size as x and z. */
+  7: list<double> intensity;
 }
 
 struct Profilometer2DYARPFrameName
