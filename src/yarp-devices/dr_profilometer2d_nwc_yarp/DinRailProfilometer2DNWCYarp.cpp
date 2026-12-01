@@ -74,7 +74,7 @@ bool DinRailProfilometer2DNWCYarp::open(yarp::os::Searchable& config)
     if (!yarp::os::Network::connect(remoteDataPortName, localDataPortName, carrier))
     {
         yCError(PROFILOMETER2D_NWC) << "Failed to connect" << remoteDataPortName << "to"
-                                   << localDataPortName << "with carrier" << carrier;
+                                    << localDataPortName << "with carrier" << carrier;
         close();
         return false;
     }
@@ -185,10 +185,11 @@ dinrail::Status DinRailProfilometer2DNWCYarp::getProfileMeasurementRange(
     return status;
 }
 
-dinrail::Status DinRailProfilometer2DNWCYarp::getProfile(dinrail::VectorProxy<double>::Ref x,
-                                                          dinrail::VectorProxy<double>::Ref z,
-                                                          dinrail::VectorProxy<double>::Ref intensity,
-                                                          dinrail::Stamp& stamp)
+dinrail::Status
+DinRailProfilometer2DNWCYarp::getProfile(dinrail::VectorProxy<double>::Ref x,
+                                         dinrail::VectorProxy<double>::Ref z,
+                                         dinrail::VectorProxy<double>::Ref intensity,
+                                         dinrail::Stamp& stamp)
 {
     std::lock_guard<std::mutex> lock(m_dataMutex);
     if (!m_dataReceived)
@@ -208,7 +209,8 @@ dinrail::Status DinRailProfilometer2DNWCYarp::getProfile(dinrail::VectorProxy<do
     if (m_lastData.x.size() != m_lastData.z.size()
         || m_lastData.x.size() != m_lastData.intensity.size())
     {
-        yCError(PROFILOMETER2D_NWC) << "Received profile X/Z/intensity vectors have different sizes";
+        yCError(PROFILOMETER2D_NWC) << "Received profile X/Z/intensity vectors have different "
+                                       "sizes";
         return dinrail::Status(dinrail::StatusCode::DataLoss);
     }
 
@@ -239,8 +241,8 @@ dinrail::Status DinRailProfilometer2DNWCYarp::stopAcquisition()
     return fromWire(m_rpc.stopAcquisition().status_code);
 }
 
-dinrail::Status DinRailProfilometer2DNWCYarp::getAcquisitionState(
-    dinrail::Profilometer2DAcquisitionState& state)
+dinrail::Status
+DinRailProfilometer2DNWCYarp::getAcquisitionState(dinrail::Profilometer2DAcquisitionState& state)
 {
     std::lock_guard<std::mutex> lock(m_rpcMutex);
     const auto reply = m_rpc.getAcquisitionState();

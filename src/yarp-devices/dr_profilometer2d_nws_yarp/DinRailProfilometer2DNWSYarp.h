@@ -37,9 +37,9 @@
  */
 // clang-format on
 class DinRailProfilometer2DNWSYarp : public yarp::dev::DeviceDriver,
-                                      public yarp::os::PeriodicThread,
-                                      public yarp::dev::WrapperSingle,
-                                      public dinrail::Profilometer2DYARPRPC
+                                     public yarp::os::PeriodicThread,
+                                     public yarp::dev::WrapperSingle,
+                                     public dinrail::Profilometer2DYARPRPC
 {
 public:
     DinRailProfilometer2DNWSYarp();

@@ -31,9 +31,9 @@ Profilometer2DIdentityAdapter::getProfileMeasurementRange(Profilometer2DMeasurem
 }
 
 Status Profilometer2DIdentityAdapter::getProfile(VectorProxy<double>::Ref x,
-                                                VectorProxy<double>::Ref z,
-                                                VectorProxy<double>::Ref intensity,
-                                                Stamp& stamp)
+                                                 VectorProxy<double>::Ref z,
+                                                 VectorProxy<double>::Ref intensity,
+                                                 Stamp& stamp)
 {
     return source().getProfile(x, z, intensity, stamp);
 }
@@ -51,7 +51,8 @@ Status Profilometer2DControlIdentityAdapter::stopAcquisition()
     return source().stopAcquisition();
 }
 
-Status Profilometer2DControlIdentityAdapter::getAcquisitionState(Profilometer2DAcquisitionState& state)
+Status
+Profilometer2DControlIdentityAdapter::getAcquisitionState(Profilometer2DAcquisitionState& state)
 {
     return source().getAcquisitionState(state);
 }

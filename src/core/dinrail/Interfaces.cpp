@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Generative Bionics S.R.L.
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include <dinrail/IProfilometer2D.h>
-#include <dinrail/IProfilometer2DControl.h>
 #include <dinrail/IAxisInfo.h>
 #include <dinrail/IBattery.h>
 #include <dinrail/IDevice.h>
@@ -16,6 +14,8 @@
 #include <dinrail/IMotor.h>
 #include <dinrail/IMotorEncoders.h>
 #include <dinrail/IPreciselyTimed.h>
+#include <dinrail/IProfilometer2D.h>
+#include <dinrail/IProfilometer2DControl.h>
 #include <dinrail/MultipleAnalogSensorsInterfaces.h>
 
 namespace dinrail

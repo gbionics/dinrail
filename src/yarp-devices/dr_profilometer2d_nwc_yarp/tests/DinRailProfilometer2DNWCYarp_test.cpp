@@ -62,11 +62,11 @@ public:
     getProfileMeasurementRange(dinrail::Profilometer2DMeasurementRange& range) override
     {
         range = {.zMin = 0.05,
-             .zMax = 0.3,
-             .xMinAtZMin = -0.1,
-             .xMaxAtZMin = 0.1,
-             .xMinAtZMax = -0.2,
-             .xMaxAtZMax = 0.2};
+                 .zMax = 0.3,
+                 .xMinAtZMin = -0.1,
+                 .xMaxAtZMin = 0.1,
+                 .xMinAtZMax = -0.2,
+                 .xMaxAtZMax = 0.2};
         return dinrail::OkStatus();
     }
     dinrail::Status getProfile(dinrail::VectorProxy<double>::Ref x,
@@ -100,8 +100,7 @@ public:
     bool malformedIntensity{false};
 };
 
-class ControllableProfilometer2D : public FakeProfilometer2D,
-                                  public dinrail::IProfilometer2DControl
+class ControllableProfilometer2D : public FakeProfilometer2D, public dinrail::IProfilometer2DControl
 {
 public:
     dinrail::Status startAcquisition() override
@@ -160,23 +159,26 @@ TEST_CASE("dev::DinRailProfilometer2DNWCYarpTest", "[yarp::dev]")
     yarp::dev::Drivers::factory().add(
         new yarp::dev::DriverCreatorOf<FakeProfilometer2D>("test_fake_profile_sensor", "", ""));
     yarp::dev::Drivers::factory().add(
-        new yarp::dev::DriverCreatorOf<ControllableProfilometer2D>(
-            "test_controllable_profile_sensor", "", ""));
+        new yarp::dev::DriverCreatorOf<ControllableProfilometer2D>("test_controllable_profile_"
+                                                                   "sensor",
+                                                                   "",
+                                                                   ""));
     yarp::dev::Drivers::factory().add(
         new yarp::dev::DriverCreatorOf<DinRailProfilometer2DNWSYarp>("test_dr_profilometer2d_"
-                                                                      "nws_yarp",
-                                                                      "",
-                                                                      ""));
+                                                                     "nws_yarp",
+                                                                     "",
+                                                                     ""));
     yarp::dev::Drivers::factory().add(
         new yarp::dev::DriverCreatorOf<DinRailProfilometer2DNWCYarp>("test_dr_profilometer2d_"
-                                                                      "nwc_yarp",
-                                                                      "",
-                                                                      ""));
+                                                                     "nwc_yarp",
+                                                                     "",
+                                                                     ""));
 
     yarp::dev::PolyDriver fakeDriver;
     yarp::os::Property fakeConfig;
     fakeConfig.put("device",
-                   supportsControl ? "test_controllable_profile_sensor" : "test_fake_profile_sensor");
+                   supportsControl ? "test_controllable_profile_sensor"
+                                   : "test_fake_profile_sensor");
     REQUIRE(fakeDriver.open(fakeConfig));
     FakeProfilometer2D* fake = nullptr;
     REQUIRE(fakeDriver.view(fake));
@@ -288,7 +290,8 @@ TEST_CASE("dev::DinRailProfilometer2DNWCYarpTest", "[yarp::dev]")
         fake->profileStatus = dinrail::Status(dinrail::StatusCode::Unavailable);
     }
     CHECK(waitFor([&] {
-        return sensor->getProfile(x, z, intensity, stamp).code() == dinrail::StatusCode::Unavailable;
+        return sensor->getProfile(x, z, intensity, stamp).code()
+               == dinrail::StatusCode::Unavailable;
     }));
 
     // Once the server stops streaming, the client reports a timeout
@@ -297,7 +300,8 @@ TEST_CASE("dev::DinRailProfilometer2DNWCYarpTest", "[yarp::dev]")
         return sensor->getProfilometer2DStatus(sensorStatus).ok()
                && sensorStatus == dinrail::Profilometer2DStatus::Timeout;
     }));
-    CHECK(sensor->getProfile(x, z, intensity, stamp).code() == dinrail::StatusCode::DeadlineExceeded);
+    CHECK(sensor->getProfile(x, z, intensity, stamp).code()
+          == dinrail::StatusCode::DeadlineExceeded);
 
     // Without an attached device, the RPC calls fail
     CHECK(sensor->getProfileSize(size).code() == dinrail::StatusCode::FailedPrecondition);
@@ -310,7 +314,8 @@ TEST_CASE("dev::DinRailProfilometer2DNWCYarpTest", "[yarp::dev]")
     CHECK(fakeDriver.close());
 }
 
-TEST_CASE("Profile client rejects misaligned intensities and undersized fixed outputs", "[yarp::dev]")
+TEST_CASE("Profile client rejects misaligned intensities and undersized fixed outputs",
+          "[yarp::dev]")
 {
     yarp::os::Network yarpNetwork;
     DinRailProfilometer2DNWCYarp client;

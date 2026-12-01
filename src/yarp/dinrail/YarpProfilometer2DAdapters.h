@@ -38,8 +38,7 @@ public:
  */
 template <>
 class InterfaceAdapter<dinrail::IProfilometer2DControl, dinrail::IProfilometer2DControl>
-    : public InterfaceAdapterBase<dinrail::IProfilometer2DControl,
-                                  dinrail::IProfilometer2DControl>
+    : public InterfaceAdapterBase<dinrail::IProfilometer2DControl, dinrail::IProfilometer2DControl>
 {
 public:
     using InterfaceAdapterBase::InterfaceAdapterBase;

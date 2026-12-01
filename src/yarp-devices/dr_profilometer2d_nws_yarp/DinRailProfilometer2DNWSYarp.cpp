@@ -99,7 +99,7 @@ bool DinRailProfilometer2DNWSYarp::attach(yarp::dev::PolyDriver* poly)
     if (!poly->view(sensor) || sensor == nullptr)
     {
         yCError(PROFILOMETER2D_NWS) << "Attached device does not implement "
-                                      "dinrail::IProfilometer2D";
+                                       "dinrail::IProfilometer2D";
         return false;
     }
 
@@ -216,8 +216,7 @@ dinrail::Profilometer2DYARPStatus DinRailProfilometer2DNWSYarp::stopAcquisition(
     return reply;
 }
 
-dinrail::Profilometer2DYARPAcquisitionState
-DinRailProfilometer2DNWSYarp::getAcquisitionState()
+dinrail::Profilometer2DYARPAcquisitionState DinRailProfilometer2DNWSYarp::getAcquisitionState()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     dinrail::Profilometer2DYARPAcquisitionState reply;
