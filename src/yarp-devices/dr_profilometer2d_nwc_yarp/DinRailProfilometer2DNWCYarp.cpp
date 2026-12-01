@@ -146,7 +146,7 @@ DinRailProfilometer2DNWCYarp::getProfilometer2DStatus(dinrail::Profilometer2DSta
 dinrail::Status DinRailProfilometer2DNWCYarp::getProfilometer2DFrameName(std::string& frameName)
 {
     std::lock_guard<std::mutex> lock(m_rpcMutex);
-    const auto reply = m_rpc.getProfilometer2DFrameNameRPC();
+    const auto reply = m_rpc.getProfilometer2DFrameName();
     const auto status = fromWire(reply.status_code);
     if (status.ok())
     {
@@ -158,7 +158,7 @@ dinrail::Status DinRailProfilometer2DNWCYarp::getProfilometer2DFrameName(std::st
 dinrail::Status DinRailProfilometer2DNWCYarp::getProfileSize(std::size_t& size)
 {
     std::lock_guard<std::mutex> lock(m_rpcMutex);
-    const auto reply = m_rpc.getProfileSizeRPC();
+    const auto reply = m_rpc.getProfileSize();
     const auto status = fromWire(reply.status_code);
     if (status.ok())
     {
@@ -171,7 +171,7 @@ dinrail::Status DinRailProfilometer2DNWCYarp::getProfileMeasurementRange(
     dinrail::Profilometer2DMeasurementRange& range)
 {
     std::lock_guard<std::mutex> lock(m_rpcMutex);
-    const auto reply = m_rpc.getProfileMeasurementRangeRPC();
+    const auto reply = m_rpc.getProfileMeasurementRange();
     const auto status = fromWire(reply.status_code);
     if (status.ok())
     {
@@ -230,20 +230,20 @@ dinrail::Status DinRailProfilometer2DNWCYarp::getProfile(dinrail::VectorProxy<do
 dinrail::Status DinRailProfilometer2DNWCYarp::startAcquisition()
 {
     std::lock_guard<std::mutex> lock(m_rpcMutex);
-    return fromWire(m_rpc.startAcquisitionRPC().status_code);
+    return fromWire(m_rpc.startAcquisition().status_code);
 }
 
 dinrail::Status DinRailProfilometer2DNWCYarp::stopAcquisition()
 {
     std::lock_guard<std::mutex> lock(m_rpcMutex);
-    return fromWire(m_rpc.stopAcquisitionRPC().status_code);
+    return fromWire(m_rpc.stopAcquisition().status_code);
 }
 
 dinrail::Status DinRailProfilometer2DNWCYarp::getAcquisitionState(
     dinrail::Profilometer2DAcquisitionState& state)
 {
     std::lock_guard<std::mutex> lock(m_rpcMutex);
-    const auto reply = m_rpc.getAcquisitionStateRPC();
+    const auto reply = m_rpc.getAcquisitionState();
     const auto status = fromWire(reply.status_code);
     if (status.ok())
     {

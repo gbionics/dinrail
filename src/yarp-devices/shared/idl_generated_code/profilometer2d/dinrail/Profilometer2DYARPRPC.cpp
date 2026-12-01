@@ -104,12 +104,12 @@ yarp::os::ApplicationNetworkProtocolVersion Profilometer2DYARPRPC::getLocalProto
     return myproto;
 }
 
-// getProfilometer2DFrameNameRPC helper class declaration
-class Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper :
+// getProfilometer2DFrameName helper class declaration
+class Profilometer2DYARPRPC_getProfilometer2DFrameName_helper :
         public yarp::os::Portable
 {
 public:
-    Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper() = default;
+    Profilometer2DYARPRPC_getProfilometer2DFrameName_helper() = default;
     bool write(yarp::os::ConnectionWriter& connection) const override;
     bool read(yarp::os::ConnectionReader& connection) override;
 
@@ -154,20 +154,20 @@ public:
     Command cmd;
     Reply reply;
 
-    static constexpr const char* s_tag{"getProfilometer2DFrameNameRPC"};
+    static constexpr const char* s_tag{"getProfilometer2DFrameName"};
     static constexpr size_t s_tag_len{1};
     static constexpr size_t s_cmd_len{1};
     static constexpr size_t s_reply_len{2};
-    static constexpr const char* s_prototype{"Profilometer2DYARPFrameName Profilometer2DYARPRPC::getProfilometer2DFrameNameRPC()"};
+    static constexpr const char* s_prototype{"Profilometer2DYARPFrameName Profilometer2DYARPRPC::getProfilometer2DFrameName()"};
     static constexpr const char* s_help{""};
 };
 
-// getProfileSizeRPC helper class declaration
-class Profilometer2DYARPRPC_getProfileSizeRPC_helper :
+// getProfileSize helper class declaration
+class Profilometer2DYARPRPC_getProfileSize_helper :
         public yarp::os::Portable
 {
 public:
-    Profilometer2DYARPRPC_getProfileSizeRPC_helper() = default;
+    Profilometer2DYARPRPC_getProfileSize_helper() = default;
     bool write(yarp::os::ConnectionWriter& connection) const override;
     bool read(yarp::os::ConnectionReader& connection) override;
 
@@ -212,20 +212,20 @@ public:
     Command cmd;
     Reply reply;
 
-    static constexpr const char* s_tag{"getProfileSizeRPC"};
+    static constexpr const char* s_tag{"getProfileSize"};
     static constexpr size_t s_tag_len{1};
     static constexpr size_t s_cmd_len{1};
     static constexpr size_t s_reply_len{2};
-    static constexpr const char* s_prototype{"Profilometer2DYARPSize Profilometer2DYARPRPC::getProfileSizeRPC()"};
+    static constexpr const char* s_prototype{"Profilometer2DYARPSize Profilometer2DYARPRPC::getProfileSize()"};
     static constexpr const char* s_help{""};
 };
 
-// getProfileMeasurementRangeRPC helper class declaration
-class Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper :
+// getProfileMeasurementRange helper class declaration
+class Profilometer2DYARPRPC_getProfileMeasurementRange_helper :
         public yarp::os::Portable
 {
 public:
-    Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper() = default;
+    Profilometer2DYARPRPC_getProfileMeasurementRange_helper() = default;
     bool write(yarp::os::ConnectionWriter& connection) const override;
     bool read(yarp::os::ConnectionReader& connection) override;
 
@@ -270,20 +270,20 @@ public:
     Command cmd;
     Reply reply;
 
-    static constexpr const char* s_tag{"getProfileMeasurementRangeRPC"};
+    static constexpr const char* s_tag{"getProfileMeasurementRange"};
     static constexpr size_t s_tag_len{1};
     static constexpr size_t s_cmd_len{1};
     static constexpr size_t s_reply_len{7};
-    static constexpr const char* s_prototype{"Profilometer2DYARPMeasurementRange Profilometer2DYARPRPC::getProfileMeasurementRangeRPC()"};
+    static constexpr const char* s_prototype{"Profilometer2DYARPMeasurementRange Profilometer2DYARPRPC::getProfileMeasurementRange()"};
     static constexpr const char* s_help{""};
 };
 
-// startAcquisitionRPC helper class declaration
-class Profilometer2DYARPRPC_startAcquisitionRPC_helper :
+// startAcquisition helper class declaration
+class Profilometer2DYARPRPC_startAcquisition_helper :
         public yarp::os::Portable
 {
 public:
-    Profilometer2DYARPRPC_startAcquisitionRPC_helper() = default;
+    Profilometer2DYARPRPC_startAcquisition_helper() = default;
     bool write(yarp::os::ConnectionWriter& connection) const override;
     bool read(yarp::os::ConnectionReader& connection) override;
 
@@ -328,20 +328,20 @@ public:
     Command cmd;
     Reply reply;
 
-    static constexpr const char* s_tag{"startAcquisitionRPC"};
+    static constexpr const char* s_tag{"startAcquisition"};
     static constexpr size_t s_tag_len{1};
     static constexpr size_t s_cmd_len{1};
     static constexpr size_t s_reply_len{1};
-    static constexpr const char* s_prototype{"Profilometer2DYARPStatus Profilometer2DYARPRPC::startAcquisitionRPC()"};
+    static constexpr const char* s_prototype{"Profilometer2DYARPStatus Profilometer2DYARPRPC::startAcquisition()"};
     static constexpr const char* s_help{""};
 };
 
-// stopAcquisitionRPC helper class declaration
-class Profilometer2DYARPRPC_stopAcquisitionRPC_helper :
+// stopAcquisition helper class declaration
+class Profilometer2DYARPRPC_stopAcquisition_helper :
         public yarp::os::Portable
 {
 public:
-    Profilometer2DYARPRPC_stopAcquisitionRPC_helper() = default;
+    Profilometer2DYARPRPC_stopAcquisition_helper() = default;
     bool write(yarp::os::ConnectionWriter& connection) const override;
     bool read(yarp::os::ConnectionReader& connection) override;
 
@@ -386,20 +386,20 @@ public:
     Command cmd;
     Reply reply;
 
-    static constexpr const char* s_tag{"stopAcquisitionRPC"};
+    static constexpr const char* s_tag{"stopAcquisition"};
     static constexpr size_t s_tag_len{1};
     static constexpr size_t s_cmd_len{1};
     static constexpr size_t s_reply_len{1};
-    static constexpr const char* s_prototype{"Profilometer2DYARPStatus Profilometer2DYARPRPC::stopAcquisitionRPC()"};
+    static constexpr const char* s_prototype{"Profilometer2DYARPStatus Profilometer2DYARPRPC::stopAcquisition()"};
     static constexpr const char* s_help{""};
 };
 
-// getAcquisitionStateRPC helper class declaration
-class Profilometer2DYARPRPC_getAcquisitionStateRPC_helper :
+// getAcquisitionState helper class declaration
+class Profilometer2DYARPRPC_getAcquisitionState_helper :
         public yarp::os::Portable
 {
 public:
-    Profilometer2DYARPRPC_getAcquisitionStateRPC_helper() = default;
+    Profilometer2DYARPRPC_getAcquisitionState_helper() = default;
     bool write(yarp::os::ConnectionWriter& connection) const override;
     bool read(yarp::os::ConnectionReader& connection) override;
 
@@ -444,26 +444,26 @@ public:
     Command cmd;
     Reply reply;
 
-    static constexpr const char* s_tag{"getAcquisitionStateRPC"};
+    static constexpr const char* s_tag{"getAcquisitionState"};
     static constexpr size_t s_tag_len{1};
     static constexpr size_t s_cmd_len{1};
     static constexpr size_t s_reply_len{2};
-    static constexpr const char* s_prototype{"Profilometer2DYARPAcquisitionState Profilometer2DYARPRPC::getAcquisitionStateRPC()"};
+    static constexpr const char* s_prototype{"Profilometer2DYARPAcquisitionState Profilometer2DYARPRPC::getAcquisitionState()"};
     static constexpr const char* s_help{""};
 };
 
-// getProfilometer2DFrameNameRPC helper class implementation
-bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::write(yarp::os::ConnectionWriter& connection) const
+// getProfilometer2DFrameName helper class implementation
+bool Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::write(yarp::os::ConnectionWriter& connection) const
 {
     return cmd.write(connection);
 }
 
-bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::read(yarp::os::ConnectionReader& connection)
+bool Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::read(yarp::os::ConnectionReader& connection)
 {
     return reply.read(connection);
 }
 
-bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Command::write(yarp::os::ConnectionWriter& connection) const
+bool Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::Command::write(yarp::os::ConnectionWriter& connection) const
 {
     yarp::os::idl::WireWriter writer(connection);
     if (!writer.writeListHeader(s_cmd_len)) {
@@ -472,7 +472,7 @@ bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Command::write(
     return write(writer);
 }
 
-bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Command::read(yarp::os::ConnectionReader& connection)
+bool Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::Command::read(yarp::os::ConnectionReader& connection)
 {
     yarp::os::idl::WireReader reader(connection);
     if (!reader.readListHeader()) {
@@ -482,7 +482,7 @@ bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Command::read(y
     return read(reader);
 }
 
-bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Command::write(const yarp::os::idl::WireWriter& writer) const
+bool Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::Command::write(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writeTag(writer)) {
         return false;
@@ -493,7 +493,7 @@ bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Command::write(
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Command::writeTag(const yarp::os::idl::WireWriter& writer) const
+bool Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::Command::writeTag(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writer.writeTag(s_tag, 1, s_tag_len)) {
         return false;
@@ -501,12 +501,12 @@ bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Command::writeT
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Command::writeArgs(const yarp::os::idl::WireWriter& writer [[maybe_unused]]) const
+bool Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::Command::writeArgs(const yarp::os::idl::WireWriter& writer [[maybe_unused]]) const
 {
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Command::read(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::Command::read(yarp::os::idl::WireReader& reader)
 {
     if (!readTag(reader)) {
         return false;
@@ -517,7 +517,7 @@ bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Command::read(y
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Command::readTag(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::Command::readTag(yarp::os::idl::WireReader& reader)
 {
     std::string tag = reader.readTag(s_tag_len);
     if (reader.isError()) {
@@ -530,7 +530,7 @@ bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Command::readTa
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Command::readArgs(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::Command::readArgs(yarp::os::idl::WireReader& reader)
 {
     if (!reader.noMore()) {
         reader.fail();
@@ -539,19 +539,19 @@ bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Command::readAr
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Reply::write(yarp::os::ConnectionWriter& connection) const
+bool Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::Reply::write(yarp::os::ConnectionWriter& connection) const
 {
     yarp::os::idl::WireWriter writer(connection);
     return write(writer);
 }
 
-bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Reply::read(yarp::os::ConnectionReader& connection)
+bool Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::Reply::read(yarp::os::ConnectionReader& connection)
 {
     yarp::os::idl::WireReader reader(connection);
     return read(reader);
 }
 
-bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Reply::write(const yarp::os::idl::WireWriter& writer) const
+bool Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::Reply::write(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writer.isNull()) {
         if (!writer.writeListHeader(s_reply_len)) {
@@ -564,7 +564,7 @@ bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Reply::write(co
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Reply::read(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::Reply::read(yarp::os::idl::WireReader& reader)
 {
     if (!reader.readListReturn()) {
         return false;
@@ -580,23 +580,23 @@ bool Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::Reply::read(yar
     return true;
 }
 
-void Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::call(Profilometer2DYARPRPC* ptr)
+void Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::call(Profilometer2DYARPRPC* ptr)
 {
-    reply.return_helper = ptr->getProfilometer2DFrameNameRPC();
+    reply.return_helper = ptr->getProfilometer2DFrameName();
 }
 
-// getProfileSizeRPC helper class implementation
-bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::write(yarp::os::ConnectionWriter& connection) const
+// getProfileSize helper class implementation
+bool Profilometer2DYARPRPC_getProfileSize_helper::write(yarp::os::ConnectionWriter& connection) const
 {
     return cmd.write(connection);
 }
 
-bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::read(yarp::os::ConnectionReader& connection)
+bool Profilometer2DYARPRPC_getProfileSize_helper::read(yarp::os::ConnectionReader& connection)
 {
     return reply.read(connection);
 }
 
-bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Command::write(yarp::os::ConnectionWriter& connection) const
+bool Profilometer2DYARPRPC_getProfileSize_helper::Command::write(yarp::os::ConnectionWriter& connection) const
 {
     yarp::os::idl::WireWriter writer(connection);
     if (!writer.writeListHeader(s_cmd_len)) {
@@ -605,7 +605,7 @@ bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Command::write(yarp::os::Co
     return write(writer);
 }
 
-bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Command::read(yarp::os::ConnectionReader& connection)
+bool Profilometer2DYARPRPC_getProfileSize_helper::Command::read(yarp::os::ConnectionReader& connection)
 {
     yarp::os::idl::WireReader reader(connection);
     if (!reader.readListHeader()) {
@@ -615,7 +615,7 @@ bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Command::read(yarp::os::Con
     return read(reader);
 }
 
-bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Command::write(const yarp::os::idl::WireWriter& writer) const
+bool Profilometer2DYARPRPC_getProfileSize_helper::Command::write(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writeTag(writer)) {
         return false;
@@ -626,7 +626,7 @@ bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Command::write(const yarp::
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Command::writeTag(const yarp::os::idl::WireWriter& writer) const
+bool Profilometer2DYARPRPC_getProfileSize_helper::Command::writeTag(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writer.writeTag(s_tag, 1, s_tag_len)) {
         return false;
@@ -634,12 +634,12 @@ bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Command::writeTag(const yar
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Command::writeArgs(const yarp::os::idl::WireWriter& writer [[maybe_unused]]) const
+bool Profilometer2DYARPRPC_getProfileSize_helper::Command::writeArgs(const yarp::os::idl::WireWriter& writer [[maybe_unused]]) const
 {
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Command::read(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_getProfileSize_helper::Command::read(yarp::os::idl::WireReader& reader)
 {
     if (!readTag(reader)) {
         return false;
@@ -650,7 +650,7 @@ bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Command::read(yarp::os::idl
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Command::readTag(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_getProfileSize_helper::Command::readTag(yarp::os::idl::WireReader& reader)
 {
     std::string tag = reader.readTag(s_tag_len);
     if (reader.isError()) {
@@ -663,7 +663,7 @@ bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Command::readTag(yarp::os::
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Command::readArgs(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_getProfileSize_helper::Command::readArgs(yarp::os::idl::WireReader& reader)
 {
     if (!reader.noMore()) {
         reader.fail();
@@ -672,19 +672,19 @@ bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Command::readArgs(yarp::os:
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Reply::write(yarp::os::ConnectionWriter& connection) const
+bool Profilometer2DYARPRPC_getProfileSize_helper::Reply::write(yarp::os::ConnectionWriter& connection) const
 {
     yarp::os::idl::WireWriter writer(connection);
     return write(writer);
 }
 
-bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Reply::read(yarp::os::ConnectionReader& connection)
+bool Profilometer2DYARPRPC_getProfileSize_helper::Reply::read(yarp::os::ConnectionReader& connection)
 {
     yarp::os::idl::WireReader reader(connection);
     return read(reader);
 }
 
-bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Reply::write(const yarp::os::idl::WireWriter& writer) const
+bool Profilometer2DYARPRPC_getProfileSize_helper::Reply::write(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writer.isNull()) {
         if (!writer.writeListHeader(s_reply_len)) {
@@ -697,7 +697,7 @@ bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Reply::write(const yarp::os
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Reply::read(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_getProfileSize_helper::Reply::read(yarp::os::idl::WireReader& reader)
 {
     if (!reader.readListReturn()) {
         return false;
@@ -713,23 +713,23 @@ bool Profilometer2DYARPRPC_getProfileSizeRPC_helper::Reply::read(yarp::os::idl::
     return true;
 }
 
-void Profilometer2DYARPRPC_getProfileSizeRPC_helper::call(Profilometer2DYARPRPC* ptr)
+void Profilometer2DYARPRPC_getProfileSize_helper::call(Profilometer2DYARPRPC* ptr)
 {
-    reply.return_helper = ptr->getProfileSizeRPC();
+    reply.return_helper = ptr->getProfileSize();
 }
 
-// getProfileMeasurementRangeRPC helper class implementation
-bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::write(yarp::os::ConnectionWriter& connection) const
+// getProfileMeasurementRange helper class implementation
+bool Profilometer2DYARPRPC_getProfileMeasurementRange_helper::write(yarp::os::ConnectionWriter& connection) const
 {
     return cmd.write(connection);
 }
 
-bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::read(yarp::os::ConnectionReader& connection)
+bool Profilometer2DYARPRPC_getProfileMeasurementRange_helper::read(yarp::os::ConnectionReader& connection)
 {
     return reply.read(connection);
 }
 
-bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Command::write(yarp::os::ConnectionWriter& connection) const
+bool Profilometer2DYARPRPC_getProfileMeasurementRange_helper::Command::write(yarp::os::ConnectionWriter& connection) const
 {
     yarp::os::idl::WireWriter writer(connection);
     if (!writer.writeListHeader(s_cmd_len)) {
@@ -738,7 +738,7 @@ bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Command::write(
     return write(writer);
 }
 
-bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Command::read(yarp::os::ConnectionReader& connection)
+bool Profilometer2DYARPRPC_getProfileMeasurementRange_helper::Command::read(yarp::os::ConnectionReader& connection)
 {
     yarp::os::idl::WireReader reader(connection);
     if (!reader.readListHeader()) {
@@ -748,7 +748,7 @@ bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Command::read(y
     return read(reader);
 }
 
-bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Command::write(const yarp::os::idl::WireWriter& writer) const
+bool Profilometer2DYARPRPC_getProfileMeasurementRange_helper::Command::write(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writeTag(writer)) {
         return false;
@@ -759,7 +759,7 @@ bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Command::write(
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Command::writeTag(const yarp::os::idl::WireWriter& writer) const
+bool Profilometer2DYARPRPC_getProfileMeasurementRange_helper::Command::writeTag(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writer.writeTag(s_tag, 1, s_tag_len)) {
         return false;
@@ -767,12 +767,12 @@ bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Command::writeT
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Command::writeArgs(const yarp::os::idl::WireWriter& writer [[maybe_unused]]) const
+bool Profilometer2DYARPRPC_getProfileMeasurementRange_helper::Command::writeArgs(const yarp::os::idl::WireWriter& writer [[maybe_unused]]) const
 {
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Command::read(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_getProfileMeasurementRange_helper::Command::read(yarp::os::idl::WireReader& reader)
 {
     if (!readTag(reader)) {
         return false;
@@ -783,7 +783,7 @@ bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Command::read(y
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Command::readTag(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_getProfileMeasurementRange_helper::Command::readTag(yarp::os::idl::WireReader& reader)
 {
     std::string tag = reader.readTag(s_tag_len);
     if (reader.isError()) {
@@ -796,7 +796,7 @@ bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Command::readTa
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Command::readArgs(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_getProfileMeasurementRange_helper::Command::readArgs(yarp::os::idl::WireReader& reader)
 {
     if (!reader.noMore()) {
         reader.fail();
@@ -805,19 +805,19 @@ bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Command::readAr
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Reply::write(yarp::os::ConnectionWriter& connection) const
+bool Profilometer2DYARPRPC_getProfileMeasurementRange_helper::Reply::write(yarp::os::ConnectionWriter& connection) const
 {
     yarp::os::idl::WireWriter writer(connection);
     return write(writer);
 }
 
-bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Reply::read(yarp::os::ConnectionReader& connection)
+bool Profilometer2DYARPRPC_getProfileMeasurementRange_helper::Reply::read(yarp::os::ConnectionReader& connection)
 {
     yarp::os::idl::WireReader reader(connection);
     return read(reader);
 }
 
-bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Reply::write(const yarp::os::idl::WireWriter& writer) const
+bool Profilometer2DYARPRPC_getProfileMeasurementRange_helper::Reply::write(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writer.isNull()) {
         if (!writer.writeListHeader(s_reply_len)) {
@@ -830,7 +830,7 @@ bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Reply::write(co
     return true;
 }
 
-bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Reply::read(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_getProfileMeasurementRange_helper::Reply::read(yarp::os::idl::WireReader& reader)
 {
     if (!reader.readListReturn()) {
         return false;
@@ -846,23 +846,23 @@ bool Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::Reply::read(yar
     return true;
 }
 
-void Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::call(Profilometer2DYARPRPC* ptr)
+void Profilometer2DYARPRPC_getProfileMeasurementRange_helper::call(Profilometer2DYARPRPC* ptr)
 {
-    reply.return_helper = ptr->getProfileMeasurementRangeRPC();
+    reply.return_helper = ptr->getProfileMeasurementRange();
 }
 
-// startAcquisitionRPC helper class implementation
-bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::write(yarp::os::ConnectionWriter& connection) const
+// startAcquisition helper class implementation
+bool Profilometer2DYARPRPC_startAcquisition_helper::write(yarp::os::ConnectionWriter& connection) const
 {
     return cmd.write(connection);
 }
 
-bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::read(yarp::os::ConnectionReader& connection)
+bool Profilometer2DYARPRPC_startAcquisition_helper::read(yarp::os::ConnectionReader& connection)
 {
     return reply.read(connection);
 }
 
-bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Command::write(yarp::os::ConnectionWriter& connection) const
+bool Profilometer2DYARPRPC_startAcquisition_helper::Command::write(yarp::os::ConnectionWriter& connection) const
 {
     yarp::os::idl::WireWriter writer(connection);
     if (!writer.writeListHeader(s_cmd_len)) {
@@ -871,7 +871,7 @@ bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Command::write(yarp::os::
     return write(writer);
 }
 
-bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Command::read(yarp::os::ConnectionReader& connection)
+bool Profilometer2DYARPRPC_startAcquisition_helper::Command::read(yarp::os::ConnectionReader& connection)
 {
     yarp::os::idl::WireReader reader(connection);
     if (!reader.readListHeader()) {
@@ -881,7 +881,7 @@ bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Command::read(yarp::os::C
     return read(reader);
 }
 
-bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Command::write(const yarp::os::idl::WireWriter& writer) const
+bool Profilometer2DYARPRPC_startAcquisition_helper::Command::write(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writeTag(writer)) {
         return false;
@@ -892,7 +892,7 @@ bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Command::write(const yarp
     return true;
 }
 
-bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Command::writeTag(const yarp::os::idl::WireWriter& writer) const
+bool Profilometer2DYARPRPC_startAcquisition_helper::Command::writeTag(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writer.writeTag(s_tag, 1, s_tag_len)) {
         return false;
@@ -900,12 +900,12 @@ bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Command::writeTag(const y
     return true;
 }
 
-bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Command::writeArgs(const yarp::os::idl::WireWriter& writer [[maybe_unused]]) const
+bool Profilometer2DYARPRPC_startAcquisition_helper::Command::writeArgs(const yarp::os::idl::WireWriter& writer [[maybe_unused]]) const
 {
     return true;
 }
 
-bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Command::read(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_startAcquisition_helper::Command::read(yarp::os::idl::WireReader& reader)
 {
     if (!readTag(reader)) {
         return false;
@@ -916,7 +916,7 @@ bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Command::read(yarp::os::i
     return true;
 }
 
-bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Command::readTag(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_startAcquisition_helper::Command::readTag(yarp::os::idl::WireReader& reader)
 {
     std::string tag = reader.readTag(s_tag_len);
     if (reader.isError()) {
@@ -929,7 +929,7 @@ bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Command::readTag(yarp::os
     return true;
 }
 
-bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Command::readArgs(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_startAcquisition_helper::Command::readArgs(yarp::os::idl::WireReader& reader)
 {
     if (!reader.noMore()) {
         reader.fail();
@@ -938,19 +938,19 @@ bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Command::readArgs(yarp::o
     return true;
 }
 
-bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Reply::write(yarp::os::ConnectionWriter& connection) const
+bool Profilometer2DYARPRPC_startAcquisition_helper::Reply::write(yarp::os::ConnectionWriter& connection) const
 {
     yarp::os::idl::WireWriter writer(connection);
     return write(writer);
 }
 
-bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Reply::read(yarp::os::ConnectionReader& connection)
+bool Profilometer2DYARPRPC_startAcquisition_helper::Reply::read(yarp::os::ConnectionReader& connection)
 {
     yarp::os::idl::WireReader reader(connection);
     return read(reader);
 }
 
-bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Reply::write(const yarp::os::idl::WireWriter& writer) const
+bool Profilometer2DYARPRPC_startAcquisition_helper::Reply::write(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writer.isNull()) {
         if (!writer.writeListHeader(s_reply_len)) {
@@ -963,7 +963,7 @@ bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Reply::write(const yarp::
     return true;
 }
 
-bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Reply::read(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_startAcquisition_helper::Reply::read(yarp::os::idl::WireReader& reader)
 {
     if (!reader.readListReturn()) {
         return false;
@@ -979,23 +979,23 @@ bool Profilometer2DYARPRPC_startAcquisitionRPC_helper::Reply::read(yarp::os::idl
     return true;
 }
 
-void Profilometer2DYARPRPC_startAcquisitionRPC_helper::call(Profilometer2DYARPRPC* ptr)
+void Profilometer2DYARPRPC_startAcquisition_helper::call(Profilometer2DYARPRPC* ptr)
 {
-    reply.return_helper = ptr->startAcquisitionRPC();
+    reply.return_helper = ptr->startAcquisition();
 }
 
-// stopAcquisitionRPC helper class implementation
-bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::write(yarp::os::ConnectionWriter& connection) const
+// stopAcquisition helper class implementation
+bool Profilometer2DYARPRPC_stopAcquisition_helper::write(yarp::os::ConnectionWriter& connection) const
 {
     return cmd.write(connection);
 }
 
-bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::read(yarp::os::ConnectionReader& connection)
+bool Profilometer2DYARPRPC_stopAcquisition_helper::read(yarp::os::ConnectionReader& connection)
 {
     return reply.read(connection);
 }
 
-bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Command::write(yarp::os::ConnectionWriter& connection) const
+bool Profilometer2DYARPRPC_stopAcquisition_helper::Command::write(yarp::os::ConnectionWriter& connection) const
 {
     yarp::os::idl::WireWriter writer(connection);
     if (!writer.writeListHeader(s_cmd_len)) {
@@ -1004,7 +1004,7 @@ bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Command::write(yarp::os::C
     return write(writer);
 }
 
-bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Command::read(yarp::os::ConnectionReader& connection)
+bool Profilometer2DYARPRPC_stopAcquisition_helper::Command::read(yarp::os::ConnectionReader& connection)
 {
     yarp::os::idl::WireReader reader(connection);
     if (!reader.readListHeader()) {
@@ -1014,7 +1014,7 @@ bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Command::read(yarp::os::Co
     return read(reader);
 }
 
-bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Command::write(const yarp::os::idl::WireWriter& writer) const
+bool Profilometer2DYARPRPC_stopAcquisition_helper::Command::write(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writeTag(writer)) {
         return false;
@@ -1025,7 +1025,7 @@ bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Command::write(const yarp:
     return true;
 }
 
-bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Command::writeTag(const yarp::os::idl::WireWriter& writer) const
+bool Profilometer2DYARPRPC_stopAcquisition_helper::Command::writeTag(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writer.writeTag(s_tag, 1, s_tag_len)) {
         return false;
@@ -1033,12 +1033,12 @@ bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Command::writeTag(const ya
     return true;
 }
 
-bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Command::writeArgs(const yarp::os::idl::WireWriter& writer [[maybe_unused]]) const
+bool Profilometer2DYARPRPC_stopAcquisition_helper::Command::writeArgs(const yarp::os::idl::WireWriter& writer [[maybe_unused]]) const
 {
     return true;
 }
 
-bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Command::read(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_stopAcquisition_helper::Command::read(yarp::os::idl::WireReader& reader)
 {
     if (!readTag(reader)) {
         return false;
@@ -1049,7 +1049,7 @@ bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Command::read(yarp::os::id
     return true;
 }
 
-bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Command::readTag(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_stopAcquisition_helper::Command::readTag(yarp::os::idl::WireReader& reader)
 {
     std::string tag = reader.readTag(s_tag_len);
     if (reader.isError()) {
@@ -1062,7 +1062,7 @@ bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Command::readTag(yarp::os:
     return true;
 }
 
-bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Command::readArgs(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_stopAcquisition_helper::Command::readArgs(yarp::os::idl::WireReader& reader)
 {
     if (!reader.noMore()) {
         reader.fail();
@@ -1071,19 +1071,19 @@ bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Command::readArgs(yarp::os
     return true;
 }
 
-bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Reply::write(yarp::os::ConnectionWriter& connection) const
+bool Profilometer2DYARPRPC_stopAcquisition_helper::Reply::write(yarp::os::ConnectionWriter& connection) const
 {
     yarp::os::idl::WireWriter writer(connection);
     return write(writer);
 }
 
-bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Reply::read(yarp::os::ConnectionReader& connection)
+bool Profilometer2DYARPRPC_stopAcquisition_helper::Reply::read(yarp::os::ConnectionReader& connection)
 {
     yarp::os::idl::WireReader reader(connection);
     return read(reader);
 }
 
-bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Reply::write(const yarp::os::idl::WireWriter& writer) const
+bool Profilometer2DYARPRPC_stopAcquisition_helper::Reply::write(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writer.isNull()) {
         if (!writer.writeListHeader(s_reply_len)) {
@@ -1096,7 +1096,7 @@ bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Reply::write(const yarp::o
     return true;
 }
 
-bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Reply::read(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_stopAcquisition_helper::Reply::read(yarp::os::idl::WireReader& reader)
 {
     if (!reader.readListReturn()) {
         return false;
@@ -1112,23 +1112,23 @@ bool Profilometer2DYARPRPC_stopAcquisitionRPC_helper::Reply::read(yarp::os::idl:
     return true;
 }
 
-void Profilometer2DYARPRPC_stopAcquisitionRPC_helper::call(Profilometer2DYARPRPC* ptr)
+void Profilometer2DYARPRPC_stopAcquisition_helper::call(Profilometer2DYARPRPC* ptr)
 {
-    reply.return_helper = ptr->stopAcquisitionRPC();
+    reply.return_helper = ptr->stopAcquisition();
 }
 
-// getAcquisitionStateRPC helper class implementation
-bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::write(yarp::os::ConnectionWriter& connection) const
+// getAcquisitionState helper class implementation
+bool Profilometer2DYARPRPC_getAcquisitionState_helper::write(yarp::os::ConnectionWriter& connection) const
 {
     return cmd.write(connection);
 }
 
-bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::read(yarp::os::ConnectionReader& connection)
+bool Profilometer2DYARPRPC_getAcquisitionState_helper::read(yarp::os::ConnectionReader& connection)
 {
     return reply.read(connection);
 }
 
-bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Command::write(yarp::os::ConnectionWriter& connection) const
+bool Profilometer2DYARPRPC_getAcquisitionState_helper::Command::write(yarp::os::ConnectionWriter& connection) const
 {
     yarp::os::idl::WireWriter writer(connection);
     if (!writer.writeListHeader(s_cmd_len)) {
@@ -1137,7 +1137,7 @@ bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Command::write(yarp::o
     return write(writer);
 }
 
-bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Command::read(yarp::os::ConnectionReader& connection)
+bool Profilometer2DYARPRPC_getAcquisitionState_helper::Command::read(yarp::os::ConnectionReader& connection)
 {
     yarp::os::idl::WireReader reader(connection);
     if (!reader.readListHeader()) {
@@ -1147,7 +1147,7 @@ bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Command::read(yarp::os
     return read(reader);
 }
 
-bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Command::write(const yarp::os::idl::WireWriter& writer) const
+bool Profilometer2DYARPRPC_getAcquisitionState_helper::Command::write(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writeTag(writer)) {
         return false;
@@ -1158,7 +1158,7 @@ bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Command::write(const y
     return true;
 }
 
-bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Command::writeTag(const yarp::os::idl::WireWriter& writer) const
+bool Profilometer2DYARPRPC_getAcquisitionState_helper::Command::writeTag(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writer.writeTag(s_tag, 1, s_tag_len)) {
         return false;
@@ -1166,12 +1166,12 @@ bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Command::writeTag(cons
     return true;
 }
 
-bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Command::writeArgs(const yarp::os::idl::WireWriter& writer [[maybe_unused]]) const
+bool Profilometer2DYARPRPC_getAcquisitionState_helper::Command::writeArgs(const yarp::os::idl::WireWriter& writer [[maybe_unused]]) const
 {
     return true;
 }
 
-bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Command::read(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_getAcquisitionState_helper::Command::read(yarp::os::idl::WireReader& reader)
 {
     if (!readTag(reader)) {
         return false;
@@ -1182,7 +1182,7 @@ bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Command::read(yarp::os
     return true;
 }
 
-bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Command::readTag(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_getAcquisitionState_helper::Command::readTag(yarp::os::idl::WireReader& reader)
 {
     std::string tag = reader.readTag(s_tag_len);
     if (reader.isError()) {
@@ -1195,7 +1195,7 @@ bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Command::readTag(yarp:
     return true;
 }
 
-bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Command::readArgs(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_getAcquisitionState_helper::Command::readArgs(yarp::os::idl::WireReader& reader)
 {
     if (!reader.noMore()) {
         reader.fail();
@@ -1204,19 +1204,19 @@ bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Command::readArgs(yarp
     return true;
 }
 
-bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Reply::write(yarp::os::ConnectionWriter& connection) const
+bool Profilometer2DYARPRPC_getAcquisitionState_helper::Reply::write(yarp::os::ConnectionWriter& connection) const
 {
     yarp::os::idl::WireWriter writer(connection);
     return write(writer);
 }
 
-bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Reply::read(yarp::os::ConnectionReader& connection)
+bool Profilometer2DYARPRPC_getAcquisitionState_helper::Reply::read(yarp::os::ConnectionReader& connection)
 {
     yarp::os::idl::WireReader reader(connection);
     return read(reader);
 }
 
-bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Reply::write(const yarp::os::idl::WireWriter& writer) const
+bool Profilometer2DYARPRPC_getAcquisitionState_helper::Reply::write(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writer.isNull()) {
         if (!writer.writeListHeader(s_reply_len)) {
@@ -1229,7 +1229,7 @@ bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Reply::write(const yar
     return true;
 }
 
-bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Reply::read(yarp::os::idl::WireReader& reader)
+bool Profilometer2DYARPRPC_getAcquisitionState_helper::Reply::read(yarp::os::idl::WireReader& reader)
 {
     if (!reader.readListReturn()) {
         return false;
@@ -1245,9 +1245,9 @@ bool Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::Reply::read(yarp::os::
     return true;
 }
 
-void Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::call(Profilometer2DYARPRPC* ptr)
+void Profilometer2DYARPRPC_getAcquisitionState_helper::call(Profilometer2DYARPRPC* ptr)
 {
-    reply.return_helper = ptr->getAcquisitionStateRPC();
+    reply.return_helper = ptr->getAcquisitionState();
 }
 
 // Constructor
@@ -1256,62 +1256,62 @@ Profilometer2DYARPRPC::Profilometer2DYARPRPC()
     yarp().setOwner(*this);
 }
 
-Profilometer2DYARPFrameName Profilometer2DYARPRPC::getProfilometer2DFrameNameRPC()
+Profilometer2DYARPFrameName Profilometer2DYARPRPC::getProfilometer2DFrameName()
 {
     if (!yarp().canWrite()) {
-        yError("Missing server method '%s'?", Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::s_prototype);
+        yError("Missing server method '%s'?", Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::s_prototype);
     }
-    Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper helper{};
+    Profilometer2DYARPRPC_getProfilometer2DFrameName_helper helper{};
     bool ok = yarp().write(helper, helper);
     return ok ? helper.reply.return_helper : Profilometer2DYARPFrameName{};
 }
 
-Profilometer2DYARPSize Profilometer2DYARPRPC::getProfileSizeRPC()
+Profilometer2DYARPSize Profilometer2DYARPRPC::getProfileSize()
 {
     if (!yarp().canWrite()) {
-        yError("Missing server method '%s'?", Profilometer2DYARPRPC_getProfileSizeRPC_helper::s_prototype);
+        yError("Missing server method '%s'?", Profilometer2DYARPRPC_getProfileSize_helper::s_prototype);
     }
-    Profilometer2DYARPRPC_getProfileSizeRPC_helper helper{};
+    Profilometer2DYARPRPC_getProfileSize_helper helper{};
     bool ok = yarp().write(helper, helper);
     return ok ? helper.reply.return_helper : Profilometer2DYARPSize{};
 }
 
-Profilometer2DYARPMeasurementRange Profilometer2DYARPRPC::getProfileMeasurementRangeRPC()
+Profilometer2DYARPMeasurementRange Profilometer2DYARPRPC::getProfileMeasurementRange()
 {
     if (!yarp().canWrite()) {
-        yError("Missing server method '%s'?", Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::s_prototype);
+        yError("Missing server method '%s'?", Profilometer2DYARPRPC_getProfileMeasurementRange_helper::s_prototype);
     }
-    Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper helper{};
+    Profilometer2DYARPRPC_getProfileMeasurementRange_helper helper{};
     bool ok = yarp().write(helper, helper);
     return ok ? helper.reply.return_helper : Profilometer2DYARPMeasurementRange{};
 }
 
-Profilometer2DYARPStatus Profilometer2DYARPRPC::startAcquisitionRPC()
+Profilometer2DYARPStatus Profilometer2DYARPRPC::startAcquisition()
 {
     if (!yarp().canWrite()) {
-        yError("Missing server method '%s'?", Profilometer2DYARPRPC_startAcquisitionRPC_helper::s_prototype);
+        yError("Missing server method '%s'?", Profilometer2DYARPRPC_startAcquisition_helper::s_prototype);
     }
-    Profilometer2DYARPRPC_startAcquisitionRPC_helper helper{};
+    Profilometer2DYARPRPC_startAcquisition_helper helper{};
     bool ok = yarp().write(helper, helper);
     return ok ? helper.reply.return_helper : Profilometer2DYARPStatus{};
 }
 
-Profilometer2DYARPStatus Profilometer2DYARPRPC::stopAcquisitionRPC()
+Profilometer2DYARPStatus Profilometer2DYARPRPC::stopAcquisition()
 {
     if (!yarp().canWrite()) {
-        yError("Missing server method '%s'?", Profilometer2DYARPRPC_stopAcquisitionRPC_helper::s_prototype);
+        yError("Missing server method '%s'?", Profilometer2DYARPRPC_stopAcquisition_helper::s_prototype);
     }
-    Profilometer2DYARPRPC_stopAcquisitionRPC_helper helper{};
+    Profilometer2DYARPRPC_stopAcquisition_helper helper{};
     bool ok = yarp().write(helper, helper);
     return ok ? helper.reply.return_helper : Profilometer2DYARPStatus{};
 }
 
-Profilometer2DYARPAcquisitionState Profilometer2DYARPRPC::getAcquisitionStateRPC()
+Profilometer2DYARPAcquisitionState Profilometer2DYARPRPC::getAcquisitionState()
 {
     if (!yarp().canWrite()) {
-        yError("Missing server method '%s'?", Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::s_prototype);
+        yError("Missing server method '%s'?", Profilometer2DYARPRPC_getAcquisitionState_helper::s_prototype);
     }
-    Profilometer2DYARPRPC_getAcquisitionStateRPC_helper helper{};
+    Profilometer2DYARPRPC_getAcquisitionState_helper helper{};
     bool ok = yarp().write(helper, helper);
     return ok ? helper.reply.return_helper : Profilometer2DYARPAcquisitionState{};
 }
@@ -1323,31 +1323,31 @@ std::vector<std::string> Profilometer2DYARPRPC::help(const std::string& function
     std::vector<std::string> helpString;
     if (showAll) {
         helpString.emplace_back("*** Available commands:");
-        helpString.emplace_back(Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::s_tag);
-        helpString.emplace_back(Profilometer2DYARPRPC_getProfileSizeRPC_helper::s_tag);
-        helpString.emplace_back(Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::s_tag);
-        helpString.emplace_back(Profilometer2DYARPRPC_startAcquisitionRPC_helper::s_tag);
-        helpString.emplace_back(Profilometer2DYARPRPC_stopAcquisitionRPC_helper::s_tag);
-        helpString.emplace_back(Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::s_tag);
+        helpString.emplace_back(Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::s_tag);
+        helpString.emplace_back(Profilometer2DYARPRPC_getProfileSize_helper::s_tag);
+        helpString.emplace_back(Profilometer2DYARPRPC_getProfileMeasurementRange_helper::s_tag);
+        helpString.emplace_back(Profilometer2DYARPRPC_startAcquisition_helper::s_tag);
+        helpString.emplace_back(Profilometer2DYARPRPC_stopAcquisition_helper::s_tag);
+        helpString.emplace_back(Profilometer2DYARPRPC_getAcquisitionState_helper::s_tag);
         helpString.emplace_back("help");
     } else {
-        if (functionName == Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::s_tag) {
-            helpString.emplace_back(Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::s_prototype);
+        if (functionName == Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::s_tag) {
+            helpString.emplace_back(Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::s_prototype);
         }
-        if (functionName == Profilometer2DYARPRPC_getProfileSizeRPC_helper::s_tag) {
-            helpString.emplace_back(Profilometer2DYARPRPC_getProfileSizeRPC_helper::s_prototype);
+        if (functionName == Profilometer2DYARPRPC_getProfileSize_helper::s_tag) {
+            helpString.emplace_back(Profilometer2DYARPRPC_getProfileSize_helper::s_prototype);
         }
-        if (functionName == Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::s_tag) {
-            helpString.emplace_back(Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::s_prototype);
+        if (functionName == Profilometer2DYARPRPC_getProfileMeasurementRange_helper::s_tag) {
+            helpString.emplace_back(Profilometer2DYARPRPC_getProfileMeasurementRange_helper::s_prototype);
         }
-        if (functionName == Profilometer2DYARPRPC_startAcquisitionRPC_helper::s_tag) {
-            helpString.emplace_back(Profilometer2DYARPRPC_startAcquisitionRPC_helper::s_prototype);
+        if (functionName == Profilometer2DYARPRPC_startAcquisition_helper::s_tag) {
+            helpString.emplace_back(Profilometer2DYARPRPC_startAcquisition_helper::s_prototype);
         }
-        if (functionName == Profilometer2DYARPRPC_stopAcquisitionRPC_helper::s_tag) {
-            helpString.emplace_back(Profilometer2DYARPRPC_stopAcquisitionRPC_helper::s_prototype);
+        if (functionName == Profilometer2DYARPRPC_stopAcquisition_helper::s_tag) {
+            helpString.emplace_back(Profilometer2DYARPRPC_stopAcquisition_helper::s_prototype);
         }
-        if (functionName == Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::s_tag) {
-            helpString.emplace_back(Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::s_prototype);
+        if (functionName == Profilometer2DYARPRPC_getAcquisitionState_helper::s_tag) {
+            helpString.emplace_back(Profilometer2DYARPRPC_getAcquisitionState_helper::s_prototype);
         }
         if (functionName == "help") {
             helpString.emplace_back("std::vector<std::string> help(const std::string& functionName = \"--all\")");
@@ -1401,8 +1401,8 @@ bool Profilometer2DYARPRPC::read(yarp::os::ConnectionReader& connection)
             reader.accept();
             return true;
         }
-        if (tag == Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper::s_tag) {
-            Profilometer2DYARPRPC_getProfilometer2DFrameNameRPC_helper helper;
+        if (tag == Profilometer2DYARPRPC_getProfilometer2DFrameName_helper::s_tag) {
+            Profilometer2DYARPRPC_getProfilometer2DFrameName_helper helper;
             if (!helper.cmd.readArgs(reader)) {
                 return false;
             }
@@ -1416,8 +1416,8 @@ bool Profilometer2DYARPRPC::read(yarp::os::ConnectionReader& connection)
             reader.accept();
             return true;
         }
-        if (tag == Profilometer2DYARPRPC_getProfileSizeRPC_helper::s_tag) {
-            Profilometer2DYARPRPC_getProfileSizeRPC_helper helper;
+        if (tag == Profilometer2DYARPRPC_getProfileSize_helper::s_tag) {
+            Profilometer2DYARPRPC_getProfileSize_helper helper;
             if (!helper.cmd.readArgs(reader)) {
                 return false;
             }
@@ -1431,8 +1431,8 @@ bool Profilometer2DYARPRPC::read(yarp::os::ConnectionReader& connection)
             reader.accept();
             return true;
         }
-        if (tag == Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper::s_tag) {
-            Profilometer2DYARPRPC_getProfileMeasurementRangeRPC_helper helper;
+        if (tag == Profilometer2DYARPRPC_getProfileMeasurementRange_helper::s_tag) {
+            Profilometer2DYARPRPC_getProfileMeasurementRange_helper helper;
             if (!helper.cmd.readArgs(reader)) {
                 return false;
             }
@@ -1446,8 +1446,8 @@ bool Profilometer2DYARPRPC::read(yarp::os::ConnectionReader& connection)
             reader.accept();
             return true;
         }
-        if (tag == Profilometer2DYARPRPC_startAcquisitionRPC_helper::s_tag) {
-            Profilometer2DYARPRPC_startAcquisitionRPC_helper helper;
+        if (tag == Profilometer2DYARPRPC_startAcquisition_helper::s_tag) {
+            Profilometer2DYARPRPC_startAcquisition_helper helper;
             if (!helper.cmd.readArgs(reader)) {
                 return false;
             }
@@ -1461,8 +1461,8 @@ bool Profilometer2DYARPRPC::read(yarp::os::ConnectionReader& connection)
             reader.accept();
             return true;
         }
-        if (tag == Profilometer2DYARPRPC_stopAcquisitionRPC_helper::s_tag) {
-            Profilometer2DYARPRPC_stopAcquisitionRPC_helper helper;
+        if (tag == Profilometer2DYARPRPC_stopAcquisition_helper::s_tag) {
+            Profilometer2DYARPRPC_stopAcquisition_helper helper;
             if (!helper.cmd.readArgs(reader)) {
                 return false;
             }
@@ -1476,8 +1476,8 @@ bool Profilometer2DYARPRPC::read(yarp::os::ConnectionReader& connection)
             reader.accept();
             return true;
         }
-        if (tag == Profilometer2DYARPRPC_getAcquisitionStateRPC_helper::s_tag) {
-            Profilometer2DYARPRPC_getAcquisitionStateRPC_helper helper;
+        if (tag == Profilometer2DYARPRPC_getAcquisitionState_helper::s_tag) {
+            Profilometer2DYARPRPC_getAcquisitionState_helper helper;
             if (!helper.cmd.readArgs(reader)) {
                 return false;
             }

@@ -69,10 +69,10 @@ struct Profilometer2DYARPAcquisitionState
  */
 service Profilometer2DYARPRPC
 {
-  Profilometer2DYARPFrameName getProfilometer2DFrameNameRPC();
-  Profilometer2DYARPSize getProfileSizeRPC();
-  Profilometer2DYARPMeasurementRange getProfileMeasurementRangeRPC();
-  Profilometer2DYARPStatus startAcquisitionRPC();
-  Profilometer2DYARPStatus stopAcquisitionRPC();
-  Profilometer2DYARPAcquisitionState getAcquisitionStateRPC();
+  Profilometer2DYARPFrameName getProfilometer2DFrameName();
+  Profilometer2DYARPSize getProfileSize();
+  Profilometer2DYARPMeasurementRange getProfileMeasurementRange();
+  Profilometer2DYARPStatus startAcquisition();
+  Profilometer2DYARPStatus stopAcquisition();
+  Profilometer2DYARPAcquisitionState getAcquisitionState();
 }

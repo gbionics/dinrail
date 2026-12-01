@@ -168,7 +168,7 @@ void DinRailProfilometer2DNWSYarp::run()
     m_dataPort.write();
 }
 
-dinrail::Profilometer2DYARPFrameName DinRailProfilometer2DNWSYarp::getProfilometer2DFrameNameRPC()
+dinrail::Profilometer2DYARPFrameName DinRailProfilometer2DNWSYarp::getProfilometer2DFrameName()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     dinrail::Profilometer2DYARPFrameName reply;
@@ -182,7 +182,7 @@ dinrail::Profilometer2DYARPFrameName DinRailProfilometer2DNWSYarp::getProfilomet
     return reply;
 }
 
-dinrail::Profilometer2DYARPStatus DinRailProfilometer2DNWSYarp::startAcquisitionRPC()
+dinrail::Profilometer2DYARPStatus DinRailProfilometer2DNWSYarp::startAcquisition()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     dinrail::Profilometer2DYARPStatus reply;
@@ -199,7 +199,7 @@ dinrail::Profilometer2DYARPStatus DinRailProfilometer2DNWSYarp::startAcquisition
     return reply;
 }
 
-dinrail::Profilometer2DYARPStatus DinRailProfilometer2DNWSYarp::stopAcquisitionRPC()
+dinrail::Profilometer2DYARPStatus DinRailProfilometer2DNWSYarp::stopAcquisition()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     dinrail::Profilometer2DYARPStatus reply;
@@ -217,7 +217,7 @@ dinrail::Profilometer2DYARPStatus DinRailProfilometer2DNWSYarp::stopAcquisitionR
 }
 
 dinrail::Profilometer2DYARPAcquisitionState
-DinRailProfilometer2DNWSYarp::getAcquisitionStateRPC()
+DinRailProfilometer2DNWSYarp::getAcquisitionState()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     dinrail::Profilometer2DYARPAcquisitionState reply;
@@ -240,7 +240,7 @@ DinRailProfilometer2DNWSYarp::getAcquisitionStateRPC()
     return reply;
 }
 
-dinrail::Profilometer2DYARPSize DinRailProfilometer2DNWSYarp::getProfileSizeRPC()
+dinrail::Profilometer2DYARPSize DinRailProfilometer2DNWSYarp::getProfileSize()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     dinrail::Profilometer2DYARPSize reply;
@@ -256,7 +256,7 @@ dinrail::Profilometer2DYARPSize DinRailProfilometer2DNWSYarp::getProfileSizeRPC(
 }
 
 dinrail::Profilometer2DYARPMeasurementRange
-DinRailProfilometer2DNWSYarp::getProfileMeasurementRangeRPC()
+DinRailProfilometer2DNWSYarp::getProfileMeasurementRange()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     dinrail::Profilometer2DYARPMeasurementRange reply;

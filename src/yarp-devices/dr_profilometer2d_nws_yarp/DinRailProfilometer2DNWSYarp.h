@@ -61,12 +61,12 @@ public:
     void run() override;
 
     // dinrail::Profilometer2DYARPRPC
-    dinrail::Profilometer2DYARPFrameName getProfilometer2DFrameNameRPC() override;
-    dinrail::Profilometer2DYARPSize getProfileSizeRPC() override;
-    dinrail::Profilometer2DYARPMeasurementRange getProfileMeasurementRangeRPC() override;
-    dinrail::Profilometer2DYARPStatus startAcquisitionRPC() override;
-    dinrail::Profilometer2DYARPStatus stopAcquisitionRPC() override;
-    dinrail::Profilometer2DYARPAcquisitionState getAcquisitionStateRPC() override;
+    dinrail::Profilometer2DYARPFrameName getProfilometer2DFrameName() override;
+    dinrail::Profilometer2DYARPSize getProfileSize() override;
+    dinrail::Profilometer2DYARPMeasurementRange getProfileMeasurementRange() override;
+    dinrail::Profilometer2DYARPStatus startAcquisition() override;
+    dinrail::Profilometer2DYARPStatus stopAcquisition() override;
+    dinrail::Profilometer2DYARPAcquisitionState getAcquisitionState() override;
 
 private:
     std::mutex m_mutex;

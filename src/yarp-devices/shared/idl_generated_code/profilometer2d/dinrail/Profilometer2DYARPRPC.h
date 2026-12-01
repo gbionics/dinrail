@@ -39,17 +39,17 @@ public:
     Profilometer2DYARPRPC();
 
     //Service methods
-    virtual Profilometer2DYARPFrameName getProfilometer2DFrameNameRPC();
+    virtual Profilometer2DYARPFrameName getProfilometer2DFrameName();
 
-    virtual Profilometer2DYARPSize getProfileSizeRPC();
+    virtual Profilometer2DYARPSize getProfileSize();
 
-    virtual Profilometer2DYARPMeasurementRange getProfileMeasurementRangeRPC();
+    virtual Profilometer2DYARPMeasurementRange getProfileMeasurementRange();
 
-    virtual Profilometer2DYARPStatus startAcquisitionRPC();
+    virtual Profilometer2DYARPStatus startAcquisition();
 
-    virtual Profilometer2DYARPStatus stopAcquisitionRPC();
+    virtual Profilometer2DYARPStatus stopAcquisition();
 
-    virtual Profilometer2DYARPAcquisitionState getAcquisitionStateRPC();
+    virtual Profilometer2DYARPAcquisitionState getAcquisitionState();
 
     // help method
     virtual std::vector<std::string> help(const std::string& functionName = "--all");
