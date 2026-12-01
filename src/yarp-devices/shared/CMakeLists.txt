@@ -18,7 +18,7 @@ target_link_libraries(dinrail-yarp-dev-shared
 
 yarp_idl_to_dir(
     INPUT_FILES idl/ControlBoardYARPJointData.thrift
-                idl/ProfileSensor2DYARPMsgs.thrift
+                idl/Profilometer2DYARPMsgs.thrift
     OUTPUT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/idl_generated_code
     SOURCES_VAR DINRAIL_YARP_DEV_SHARED_IDL_SOURCES
     HEADERS_VAR DINRAIL_YARP_DEV_SHARED_IDL_HEADERS

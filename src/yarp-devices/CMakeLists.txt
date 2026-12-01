@@ -25,8 +25,8 @@ yarp_configure_plugins_installation(dinrail_yarp_devices)
 # Code shared among devices and tests
 add_subdirectory(shared)
 
-add_subdirectory(dr_2d_profile_sensor_nwc_yarp)
-add_subdirectory(dr_2d_profile_sensor_nws_yarp)
+add_subdirectory(dr_profilometer2d_nwc_yarp)
+add_subdirectory(dr_profilometer2d_nws_yarp)
 add_subdirectory(dr_controlboard_nwc_yarp)
 add_subdirectory(dr_controlboard_nws_yarp)
 add_subdirectory(dr_controlboard_remapper)
