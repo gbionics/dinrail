@@ -17,17 +17,17 @@ Profilometer2DYARPData::Profilometer2DYARPData(const std::int32_t profile_status
                                                const std::int32_t sensor_status,
                                                const std::vector<double>& x,
                                                const std::vector<double>& z,
+                                               const std::vector<double>& intensity,
                                                const std::int64_t timestamp_ns,
-                                               const std::int32_t sequence_number,
-                                               const std::vector<double>& intensity) :
+                                               const std::int32_t sequence_number) :
         WirePortable(),
         profile_status_code(profile_status_code),
         sensor_status(sensor_status),
         x(x),
         z(z),
+        intensity(intensity),
         timestamp_ns(timestamp_ns),
-        sequence_number(sequence_number),
-        intensity(intensity)
+        sequence_number(sequence_number)
 {
 }
 
@@ -46,13 +46,13 @@ bool Profilometer2DYARPData::read(yarp::os::idl::WireReader& reader)
     if (!read_z(reader)) {
         return false;
     }
+    if (!read_intensity(reader)) {
+        return false;
+    }
     if (!read_timestamp_ns(reader)) {
         return false;
     }
     if (!read_sequence_number(reader)) {
-        return false;
-    }
-    if (!read_intensity(reader)) {
         return false;
     }
     if (reader.isError()) {
@@ -89,13 +89,13 @@ bool Profilometer2DYARPData::write(const yarp::os::idl::WireWriter& writer) cons
     if (!write_z(writer)) {
         return false;
     }
+    if (!write_intensity(writer)) {
+        return false;
+    }
     if (!write_timestamp_ns(writer)) {
         return false;
     }
     if (!write_sequence_number(writer)) {
-        return false;
-    }
-    if (!write_intensity(writer)) {
         return false;
     }
     if (writer.isError()) {
@@ -359,6 +359,86 @@ bool Profilometer2DYARPData::nested_write_z(const yarp::os::idl::WireWriter& wri
     return true;
 }
 
+// read intensity field
+bool Profilometer2DYARPData::read_intensity(yarp::os::idl::WireReader& reader)
+{
+    if (reader.noMore()) {
+        reader.fail();
+        return false;
+    }
+    size_t _csize;
+    yarp::os::idl::WireState _etype;
+    reader.readListBegin(_etype, _csize);
+    // WireReader removes BOTTLE_TAG_LIST from the tag
+    constexpr int expected_tag = ((BOTTLE_TAG_FLOAT64) & (~BOTTLE_TAG_LIST));
+    if constexpr (expected_tag != 0) {
+        if (_csize != 0 && _etype.code != expected_tag) {
+            return false;
+        }
+    }
+    intensity.resize(_csize);
+    if (_csize != 0 && !reader.readBlock(reinterpret_cast<char*>(intensity.data()), intensity.size() * sizeof(double))) {
+        return false;
+    }
+    reader.readListEnd();
+    return true;
+}
+
+// write intensity field
+bool Profilometer2DYARPData::write_intensity(const yarp::os::idl::WireWriter& writer) const
+{
+    if (!writer.writeListBegin(BOTTLE_TAG_FLOAT64, intensity.size())) {
+        return false;
+    }
+    if (!writer.writeBlock(reinterpret_cast<const char*>(intensity.data()), intensity.size() * sizeof(double))) {
+        return false;
+    }
+    if (!writer.writeListEnd()) {
+        return false;
+    }
+    return true;
+}
+
+// read (nested) intensity field
+bool Profilometer2DYARPData::nested_read_intensity(yarp::os::idl::WireReader& reader)
+{
+    if (reader.noMore()) {
+        reader.fail();
+        return false;
+    }
+    size_t _csize;
+    yarp::os::idl::WireState _etype;
+    reader.readListBegin(_etype, _csize);
+    // WireReader removes BOTTLE_TAG_LIST from the tag
+    constexpr int expected_tag = ((BOTTLE_TAG_FLOAT64) & (~BOTTLE_TAG_LIST));
+    if constexpr (expected_tag != 0) {
+        if (_csize != 0 && _etype.code != expected_tag) {
+            return false;
+        }
+    }
+    intensity.resize(_csize);
+    if (_csize != 0 && !reader.readBlock(reinterpret_cast<char*>(intensity.data()), intensity.size() * sizeof(double))) {
+        return false;
+    }
+    reader.readListEnd();
+    return true;
+}
+
+// write (nested) intensity field
+bool Profilometer2DYARPData::nested_write_intensity(const yarp::os::idl::WireWriter& writer) const
+{
+    if (!writer.writeListBegin(BOTTLE_TAG_FLOAT64, intensity.size())) {
+        return false;
+    }
+    if (!writer.writeBlock(reinterpret_cast<const char*>(intensity.data()), intensity.size() * sizeof(double))) {
+        return false;
+    }
+    if (!writer.writeListEnd()) {
+        return false;
+    }
+    return true;
+}
+
 // read timestamp_ns field
 bool Profilometer2DYARPData::read_timestamp_ns(yarp::os::idl::WireReader& reader)
 {
@@ -446,86 +526,6 @@ bool Profilometer2DYARPData::nested_read_sequence_number(yarp::os::idl::WireRead
 bool Profilometer2DYARPData::nested_write_sequence_number(const yarp::os::idl::WireWriter& writer) const
 {
     if (!writer.writeI32(sequence_number)) {
-        return false;
-    }
-    return true;
-}
-
-// read intensity field
-bool Profilometer2DYARPData::read_intensity(yarp::os::idl::WireReader& reader)
-{
-    if (reader.noMore()) {
-        reader.fail();
-        return false;
-    }
-    size_t _csize;
-    yarp::os::idl::WireState _etype;
-    reader.readListBegin(_etype, _csize);
-    // WireReader removes BOTTLE_TAG_LIST from the tag
-    constexpr int expected_tag = ((BOTTLE_TAG_FLOAT64) & (~BOTTLE_TAG_LIST));
-    if constexpr (expected_tag != 0) {
-        if (_csize != 0 && _etype.code != expected_tag) {
-            return false;
-        }
-    }
-    intensity.resize(_csize);
-    if (_csize != 0 && !reader.readBlock(reinterpret_cast<char*>(intensity.data()), intensity.size() * sizeof(double))) {
-        return false;
-    }
-    reader.readListEnd();
-    return true;
-}
-
-// write intensity field
-bool Profilometer2DYARPData::write_intensity(const yarp::os::idl::WireWriter& writer) const
-{
-    if (!writer.writeListBegin(BOTTLE_TAG_FLOAT64, intensity.size())) {
-        return false;
-    }
-    if (!writer.writeBlock(reinterpret_cast<const char*>(intensity.data()), intensity.size() * sizeof(double))) {
-        return false;
-    }
-    if (!writer.writeListEnd()) {
-        return false;
-    }
-    return true;
-}
-
-// read (nested) intensity field
-bool Profilometer2DYARPData::nested_read_intensity(yarp::os::idl::WireReader& reader)
-{
-    if (reader.noMore()) {
-        reader.fail();
-        return false;
-    }
-    size_t _csize;
-    yarp::os::idl::WireState _etype;
-    reader.readListBegin(_etype, _csize);
-    // WireReader removes BOTTLE_TAG_LIST from the tag
-    constexpr int expected_tag = ((BOTTLE_TAG_FLOAT64) & (~BOTTLE_TAG_LIST));
-    if constexpr (expected_tag != 0) {
-        if (_csize != 0 && _etype.code != expected_tag) {
-            return false;
-        }
-    }
-    intensity.resize(_csize);
-    if (_csize != 0 && !reader.readBlock(reinterpret_cast<char*>(intensity.data()), intensity.size() * sizeof(double))) {
-        return false;
-    }
-    reader.readListEnd();
-    return true;
-}
-
-// write (nested) intensity field
-bool Profilometer2DYARPData::nested_write_intensity(const yarp::os::idl::WireWriter& writer) const
-{
-    if (!writer.writeListBegin(BOTTLE_TAG_FLOAT64, intensity.size())) {
-        return false;
-    }
-    if (!writer.writeBlock(reinterpret_cast<const char*>(intensity.data()), intensity.size() * sizeof(double))) {
-        return false;
-    }
-    if (!writer.writeListEnd()) {
         return false;
     }
     return true;

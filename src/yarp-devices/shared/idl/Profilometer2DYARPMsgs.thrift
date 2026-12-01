@@ -5,7 +5,7 @@
 
 namespace yarp dinrail
 
-const i16 protocol_version = 2;
+const i16 protocol_version = 1;
 
 /**
  * Profile streamed by dr_profilometer2d_nws_yarp on its <name>/data:o port.
@@ -18,11 +18,11 @@ struct Profilometer2DYARPData
   2: i32 sensor_status = 5;
   3: list<double> x;
   4: list<double> z;
-  /** Timestamp of the profile, in nanoseconds. */
-  5: i64 timestamp_ns;
-  6: i32 sequence_number;
   /** Raw per-point intensity on the device-dependent scale, same size as x and z. */
-  7: list<double> intensity;
+  5: list<double> intensity;
+  /** Timestamp of the profile, in nanoseconds. */
+  6: i64 timestamp_ns;
+  7: i32 sequence_number;
 }
 
 struct Profilometer2DYARPFrameName

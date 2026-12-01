@@ -37,14 +37,14 @@ public:
     std::vector<double> x{};
     std::vector<double> z{};
     /**
+     * Raw per-point intensity on the device-dependent scale, same size as x and z.
+     */
+    std::vector<double> intensity{};
+    /**
      * Timestamp of the profile, in nanoseconds.
      */
     std::int64_t timestamp_ns{0};
     std::int32_t sequence_number{0};
-    /**
-     * Raw per-point intensity on the device-dependent scale, same size as x and z.
-     */
-    std::vector<double> intensity{};
 
     // Default constructor
     Profilometer2DYARPData() = default;
@@ -54,9 +54,9 @@ public:
                            const std::int32_t sensor_status,
                            const std::vector<double>& x,
                            const std::vector<double>& z,
+                           const std::vector<double>& intensity,
                            const std::int64_t timestamp_ns,
-                           const std::int32_t sequence_number,
-                           const std::vector<double>& intensity);
+                           const std::int32_t sequence_number);
 
     // Read structure on a Wire
     bool read(yarp::os::idl::WireReader& reader) override;
@@ -101,6 +101,12 @@ private:
     bool nested_read_z(yarp::os::idl::WireReader& reader);
     bool nested_write_z(const yarp::os::idl::WireWriter& writer) const;
 
+    // read/write intensity field
+    bool read_intensity(yarp::os::idl::WireReader& reader);
+    bool write_intensity(const yarp::os::idl::WireWriter& writer) const;
+    bool nested_read_intensity(yarp::os::idl::WireReader& reader);
+    bool nested_write_intensity(const yarp::os::idl::WireWriter& writer) const;
+
     // read/write timestamp_ns field
     bool read_timestamp_ns(yarp::os::idl::WireReader& reader);
     bool write_timestamp_ns(const yarp::os::idl::WireWriter& writer) const;
@@ -112,12 +118,6 @@ private:
     bool write_sequence_number(const yarp::os::idl::WireWriter& writer) const;
     bool nested_read_sequence_number(yarp::os::idl::WireReader& reader);
     bool nested_write_sequence_number(const yarp::os::idl::WireWriter& writer) const;
-
-    // read/write intensity field
-    bool read_intensity(yarp::os::idl::WireReader& reader);
-    bool write_intensity(const yarp::os::idl::WireWriter& writer) const;
-    bool nested_read_intensity(yarp::os::idl::WireReader& reader);
-    bool nested_write_intensity(const yarp::os::idl::WireWriter& writer) const;
 };
 
 } // namespace dinrail
