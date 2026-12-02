@@ -33,16 +33,6 @@ target_link_libraries(PreciselyTimedTest
 )
 add_test(NAME PreciselyTimedTest COMMAND PreciselyTimedTest)
 
-if(DINRAIL_USES_OPENCV)
-    add_executable(MultipleImagesTest MultipleImagesTest.cpp)
-    target_link_libraries(MultipleImagesTest
-        PRIVATE
-            dinrail::dinrail
-            Catch2::Catch2WithMain
-    )
-    add_test(NAME MultipleImagesTest COMMAND MultipleImagesTest)
-endif()
-
 
 add_executable(VectorProxyTest VectorProxyTest.cpp)
 target_link_libraries(VectorProxyTest

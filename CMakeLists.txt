@@ -25,8 +25,8 @@ if(DINRAIL_USES_YARP AND NOT DINRAIL_ENABLE_INTEROP_PLUGINS)
   message(FATAL_ERROR "The DINRAIL_USES_YARP cmake option required the DINRAIL_ENABLE_INTEROP_PLUGINS to be set to ON.")
 endif()
 
-# Optional OpenCV support
-option(DINRAIL_USES_OPENCV "Enable the dinrail interfaces that depend on OpenCV" OFF)
+# Optional OpenCV support. OpenCV is confined to dinrail-camera and its consumers.
+option(DINRAIL_USES_OPENCV "Build the interfaces that depend on OpenCV (dinrail-camera)" OFF)
 
 # Optional Python bindings
 option(DINRAIL_COMPILE_PYTHON_BINDINGS "Flag that enables building the Python bindings" OFF)

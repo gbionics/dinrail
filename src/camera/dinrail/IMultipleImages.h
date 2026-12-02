@@ -182,8 +182,8 @@ struct CameraIntrinsics
  * The images should use the predefined formats described by ImageFormat whenever possible, so
  * that consumers can rely on a known layout (BGR, BGRA, or depth in millimetres).
  *
- * This interface is only available if dinrail is compiled with the `DINRAIL_USES_OPENCV`
- * CMake option set to `ON`.
+ * This interface is part of the `dinrail-camera` library, that is only built if dinrail is
+ * compiled with the `DINRAIL_USES_OPENCV` CMake option set to `ON`.
  */
 class IMultipleImages
 {
