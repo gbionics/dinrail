@@ -234,6 +234,26 @@ def test_impedance_all_set_points(controlboard):
 
 
 @requires_controlboard
+def test_numpy_inputs(controlboard):
+    encoders = controlboard.view(dinrail.IEncoders)
+    simulation = controlboard.view(dinrail.IEncodersSimulation)
+    control = controlboard.view(dinrail.IImpedanceAllSetPointsControl)
+
+    for dtype in (np.float64, np.float32, np.int64):
+        assert simulation.setEncoders(np.array([1, 2, 3], dtype=dtype))
+        assert_outputs(encoders.getEncoders(), [1.0, 2.0, 3.0], True)
+
+    # Non-contiguous arrays are accepted as well.
+    assert simulation.setEncoders(np.array([3.0, 2.0, 1.0, 0.0])[2::-1])
+    assert_outputs(encoders.getEncoders(), [1.0, 2.0, 3.0], True)
+
+    joints = np.array([2, 1], dtype=np.int32)
+    values = np.array([1.0, 2.0])
+    assert control.setSetPoints(joints, values, values, values, values, values)
+    assert_outputs(control.getSetPoints(joints), [1.0, 2.0], [1.0, 2.0], [1.0, 2.0], [1.0, 2.0], [1.0, 2.0], True)
+
+
+@requires_controlboard
 def test_precisely_timed(controlboard):
     timed = controlboard.view(dinrail.IPreciselyTimed)
     simulation = controlboard.view(dinrail.IPreciselyTimedSimulation)
