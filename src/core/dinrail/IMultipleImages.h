@@ -157,7 +157,7 @@ struct CameraIntrinsics
     cv::Matx33d cameraMatrix{cv::Matx33d::eye()};
 
     /**
-     * @brief Name of the distortion model, following the `sensor_msgs/CameraInfo` convention
+     * @brief Name of the distortion model,
      * (for example `plumb_bob`, `rational_polynomial` or `equidistant`).
      *
      * An empty string means that the image has no distortion.
@@ -239,12 +239,34 @@ public:
     getImageIntrinsics(const std::string& imageName, CameraIntrinsics& intrinsics) = 0;
 
     /**
+     * @brief Get the names of the frames of all the images.
+     *
+     * The frame of an image is the optical frame of the camera acquiring the image.
+     * This is the frame in which the extrinsics
+     * returned by getImagesExtrinsics() are expressed, and the one that is always known to
+     * getImagesExtrinsics() as reference frame, for which the extrinsics of the image is the
+     * identity transform.
+     *
+     * After a successful call, @p frameNames contains exactly one entry for each image name
+     * returned by getImageNames(), that can be accessed by name. The entries of @p frameNames
+     * that do not correspond to any image of the device are removed. The strings already present
+     * in @p frameNames are reused, so the same object can be passed to successive calls to avoid
+     * memory allocations if their capacity is enough.
+     *
+     * @param frameNames Output map receiving the frame name of each image, indexed by image
+     * name.
+     * @return The outcome of the operation.
+     */
+    virtual Status
+    getImagesFrameNames(std::unordered_map<std::string, std::string>& frameNames) = 0;
+
+    /**
      * @brief Get the extrinsic parameters of all the images with respect to a given frame.
      *
      * The extrinsics of an image `I` are expressed as the homogeneous transform
      * \f${}^{F}H_{I}\f$ that maps points expressed in the optical frame of the camera acquiring
-     * the image (x pointing right, y pointing down, z pointing forward) to points expressed in
-     * the frame `F` named @p referenceFrameName. The translation part is in metres.
+     * the image whose name is returned by getImagesFrameNames()) to points expressed in the frame
+     * `F` named @p referenceFrameName. The translation part is in metres.
      *
      * After a successful call, @p transforms contains exactly one entry for each image name
      * returned by getImageNames(), that can be accessed by name. The entries of @p transforms
@@ -296,6 +318,18 @@ public:
      */
     virtual Status
     setImageIntrinsics(const std::string& imageName, const CameraIntrinsics& intrinsics) = 0;
+
+    /**
+     * @brief Set the simulated names of the frames of the images.
+     *
+     * After a successful call, `IMultipleImages::getImagesFrameNames()` reports @p frameNames.
+     *
+     * @param frameNames Frame name of each image, indexed by image name.
+     * @return The outcome of the operation. `StatusCode::NotFound` if @p frameNames contains an
+     * image name that does not exist.
+     */
+    virtual Status
+    setImagesFrameNames(const std::unordered_map<std::string, std::string>& frameNames) = 0;
 
     /**
      * @brief Set the simulated extrinsic parameters of the images with respect to a given frame.
