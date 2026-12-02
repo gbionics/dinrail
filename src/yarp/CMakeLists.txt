@@ -18,6 +18,8 @@ find_package(YARP REQUIRED COMPONENTS os dev)
 
 # Conversion support between dinrail and YARP value types.
 add_library(dinrail-yarp-conversions
+    dinrail/YarpProfilometer2DAdapters.cpp
+    dinrail/YarpProfilometer2DAdapters.h
     dinrail/YarpBatteryAdapters.cpp
     dinrail/YarpBatteryAdapters.h
     dinrail/YarpControlBoardAdapters.cpp
@@ -84,6 +86,7 @@ install(TARGETS dinrail-interop-yarp)
 
 # Install the public headers (the plugin headers are intentionally not installed)
 install(FILES
+    ${CMAKE_CURRENT_SOURCE_DIR}/dinrail/YarpProfilometer2DAdapters.h
     ${CMAKE_CURRENT_SOURCE_DIR}/dinrail/YarpBatteryAdapters.h
     ${CMAKE_CURRENT_SOURCE_DIR}/dinrail/YarpControlBoardAdapters.h
     ${CMAKE_CURRENT_SOURCE_DIR}/dinrail/YarpMultipleAnalogSensorsAdapters.h

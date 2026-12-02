@@ -14,6 +14,8 @@
 #include <dinrail/IMotor.h>
 #include <dinrail/IMotorEncoders.h>
 #include <dinrail/IPreciselyTimed.h>
+#include <dinrail/IProfilometer2D.h>
+#include <dinrail/IProfilometer2DControl.h>
 #include <dinrail/MultipleAnalogSensorsInterfaces.h>
 
 namespace dinrail
@@ -26,6 +28,10 @@ IInteropPlugin::~IInteropPlugin() = default;
 IInterfaceAdapter::~IInterfaceAdapter() = default;
 
 IInterfaceView::~IInterfaceView() = default;
+
+IProfilometer2D::~IProfilometer2D() = default;
+
+IProfilometer2DControl::~IProfilometer2DControl() = default;
 
 IAxisInfo::~IAxisInfo() = default;
 

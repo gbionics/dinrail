@@ -31,6 +31,8 @@ target_sources(dinrail
     ${CMAKE_CURRENT_BINARY_DIR}/include/dinrail/Config.h
     dinrail/Device.cpp
     dinrail/Device.h
+    dinrail/IProfilometer2D.h
+    dinrail/IProfilometer2DControl.h
     dinrail/IAxisInfo.h
     dinrail/IBattery.h
     dinrail/IEncoders.h
