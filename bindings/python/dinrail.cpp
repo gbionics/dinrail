@@ -17,7 +17,7 @@ PYBIND11_MODULE(bindings, m)
     } catch (const pybind11::error_already_set&)
     {
         throw pybind11::import_error("dinrail requires numpy, but it could not be imported. "
-                                     "Install it, e.g. with `pip install numpy`.");
+                                     "Install it with your favorite package manager.");
     }
 
     dinrail::bindings::core::CreateModule(m);
