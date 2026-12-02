@@ -58,6 +58,31 @@ def sensors():
 
 
 @requires_controlboard
+def test_readme_basic_api_example():
+    opts = dinrail.Parameters()
+    opts.put("device", "dr_controlboard_fake")
+    opts.put("number_of_joints", 3)
+    opts.put("joint_names", ["shoulder", "elbow", "wrist"])
+    opts.put("joint_type", ["revolute", "prismatic", "revolute"])
+
+    device = dinrail.Device()
+    assert device.open(opts)
+
+    axis_info = device.view(dinrail.IAxisInfo)
+    assert axis_info is not None
+
+    axes, ok = axis_info.getAxes()
+    assert ok
+    assert axes == 3
+
+    name, ok = axis_info.getAxisName(0)
+    assert ok
+    assert name == "shoulder"
+
+    assert device.close()
+
+
+@requires_controlboard
 def test_axis_info(controlboard):
     axis_info = controlboard.view(dinrail.IAxisInfo)
 
