@@ -14,6 +14,14 @@ target_link_libraries(StatusTest
 )
 add_test(NAME StatusTest COMMAND StatusTest)
 
+add_executable(SignalProducersTest SignalProducersTest.cpp)
+target_link_libraries(SignalProducersTest
+    PRIVATE
+        dinrail::dinrail
+        Catch2::Catch2WithMain
+)
+add_test(NAME SignalProducersTest COMMAND SignalProducersTest)
+
 
 add_executable(VectorProxyTest VectorProxyTest.cpp)
 target_link_libraries(VectorProxyTest

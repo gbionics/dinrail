@@ -6,6 +6,7 @@
 
 #include <dinrail/Status.h>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -63,6 +64,26 @@ public:
     virtual Status getSignalsOfProducer(const std::string& producerName,
                                         std::vector<std::string>& signalNames) const = 0;
 };
+
+/**
+ * @brief Get the default producer name of the current machine.
+ *
+ * The returned name identifies the machine and not the calling process: all the processes
+ * running on the same machine obtain the same name, so it is suitable to be returned by
+ * `ISignalProducers::getProducerOfSignal`.
+ *
+ * The name is obtained from the first of the following sources that is available:
+ * - a persistent machine identifier provided by the operating system (`MachineGuid` on Windows,
+ *   `/etc/machine-id` or `/var/lib/dbus/machine-id` on Linux, the hardware UUID on macOS);
+ * - the host name of the machine.
+ *
+ * \note Machine identifiers can be shared or unavailable in some environments, for example
+ * cloned virtual machines, or containers that do not share the identifier of the host.
+ * In such cases, devices should allow the user to explicitly configure the producer name.
+ *
+ * @return The producer name, or an empty optional if it cannot be determined.
+ */
+std::optional<std::string> getDefaultProducerName();
 
 } // namespace dinrail
 
