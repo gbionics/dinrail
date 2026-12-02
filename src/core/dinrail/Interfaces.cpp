@@ -66,6 +66,8 @@ IPreciselyTimedSimulation::~IPreciselyTimedSimulation() = default;
 
 ISignalProducers::~ISignalProducers() = default;
 
+ISignalProducersSimulation::~ISignalProducersSimulation() = default;
+
 IThreeAxisGyroscopes::~IThreeAxisGyroscopes() = default;
 IThreeAxisGyroscopesSimulation::~IThreeAxisGyroscopesSimulation() = default;
 IThreeAxisLinearAccelerometers::~IThreeAxisLinearAccelerometers() = default;

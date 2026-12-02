@@ -30,9 +30,6 @@ namespace dinrail
  * report different ones. Hence, identifiers such as process ids, or names that are unique per
  * process, must not be used. Each signal has exactly one producer, while a producer can
  * generate several signals.
- *
- * As the mapping between signals and producers is static metadata, no `Simulation`
- * interface is provided.
  */
 class ISignalProducers
 {
@@ -63,6 +60,31 @@ public:
      */
     virtual Status getSignalsOfProducer(const std::string& producerName,
                                         std::vector<std::string>& signalNames) const = 0;
+};
+
+/**
+ * @brief Simulation interface used to provide the producer of each signal.
+ *
+ * This interface is intended for simulators driving a fake device that implements
+ * `ISignalProducers`.
+ */
+class ISignalProducersSimulation
+{
+public:
+    /**
+     * @brief Virtual destructor.
+     */
+    virtual ~ISignalProducersSimulation();
+
+    /**
+     * @brief Set the simulated producer of a given signal.
+     *
+     * @param signalName Name of the signal.
+     * @param producerName Machine-dependent, process-independent identifier of the producer.
+     * @return The outcome of the operation.
+     */
+    virtual Status
+    setProducerOfSignal(const std::string& signalName, const std::string& producerName) = 0;
 };
 
 /**
