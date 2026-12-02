@@ -15,7 +15,34 @@
 
 #include <array>
 #include <chrono>
+#include <string>
 #include <vector>
+
+TEST_CASE("README C++ Basic API example", "[core][device][readme]")
+{
+    dinrail::Parameters opts;
+    opts.put("device", "dr_controlboard_fake");
+    opts.put("number_of_joints", 3);
+    opts.put("joint_names", std::vector<std::string>{"shoulder", "elbow", "wrist"});
+    opts.put("joint_type", std::vector<std::string>{"revolute", "prismatic", "revolute"});
+
+    dinrail::Device device;
+    REQUIRE(device.open(opts));
+
+    dinrail::IAxisInfo* axisInfo = nullptr;
+    REQUIRE(device.view(axisInfo));
+    REQUIRE(axisInfo != nullptr);
+
+    int axes = 0;
+    REQUIRE(axisInfo->getAxes(&axes));
+    CHECK(axes == 3);
+
+    std::string name;
+    REQUIRE(axisInfo->getAxisName(0, name));
+    CHECK(name == "shoulder");
+
+    REQUIRE(device.close());
+}
 
 TEST_CASE("FakeMotionControl exposes encoder interfaces", "[core][device][encoders]")
 {
