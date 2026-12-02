@@ -14,11 +14,14 @@ target_link_libraries(StatusTest
 )
 add_test(NAME StatusTest COMMAND StatusTest)
 
+find_package(Threads REQUIRED)
+
 add_executable(SignalProducersTest SignalProducersTest.cpp)
 target_link_libraries(SignalProducersTest
     PRIVATE
         dinrail::dinrail
         Catch2::Catch2WithMain
+        Threads::Threads
 )
 add_test(NAME SignalProducersTest COMMAND SignalProducersTest)
 
