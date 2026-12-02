@@ -123,6 +123,7 @@ libyarp = "*"
 # Python bindings deps
 pybind11 = "*"
 python = "*"
+numpy = "*"
 
 # Test deps
 libbipedal-locomotion-framework = "*"
