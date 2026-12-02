@@ -101,6 +101,31 @@ def test_encoders(controlboard):
 
 
 @requires_controlboard
+def test_encoders_with_numpy_arrays(controlboard):
+    np = pytest.importorskip("numpy")
+    encoders = controlboard.view(dinrail.IEncoders)
+    simulation = controlboard.view(dinrail.IEncodersSimulation)
+
+    positions = np.arange(6, dtype=np.float64)[::2]
+    timestamps = np.array([0.25, 0.5, 0.75], dtype=np.float32)
+    assert simulation.setEncoders(positions)
+    values, ok = encoders.getEncoders()
+    assert ok is True
+    assert isinstance(values, list)
+    np.testing.assert_array_equal(np.asarray(values), positions)
+
+    assert simulation.setEncodersTimed(positions, timestamps)
+    values, times, ok = encoders.getEncodersTimed()
+    assert ok is True
+    assert isinstance(values, list)
+    assert isinstance(times, list)
+    np.testing.assert_array_equal(np.asarray(values), positions)
+    np.testing.assert_array_equal(np.asarray(times), timestamps)
+
+    assert not simulation.setEncoders(positions[:1])
+
+
+@requires_controlboard
 def test_motor(controlboard):
     motor = controlboard.view(dinrail.IMotor)
     simulation = controlboard.view(dinrail.IMotorSimulation)
@@ -189,6 +214,20 @@ def test_impedance_all_set_points(controlboard):
 
     assert control.getSetPoints([7]) == (None, None, None, None, None, False)
     assert control.getSetPoints(5) == (None, None, None, None, None, False)
+
+
+@requires_controlboard
+def test_impedance_set_points_with_numpy_arrays(controlboard):
+    np = pytest.importorskip("numpy")
+    control = controlboard.view(dinrail.IImpedanceAllSetPointsControl)
+
+    joints = np.array([1, 2], dtype=np.int64)
+    set_points = np.arange(10, dtype=np.float64).reshape(5, 2)
+    assert control.setSetPoints(joints, *set_points)
+
+    *values, ok = control.getSetPoints(joints[::-1])
+    assert ok is True
+    np.testing.assert_array_equal(np.asarray(values), set_points[:, ::-1])
 
 
 @requires_controlboard
