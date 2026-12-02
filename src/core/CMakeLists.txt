@@ -47,6 +47,7 @@ target_sources(dinrail
     dinrail/IInterfaceView.h
     dinrail/IInteropPlugin.h
     dinrail/IPreciselyTimed.h
+    dinrail/ISignalProducers.h
     dinrail/MultipleAnalogSensorsInterfaces.h
     dinrail/Parameters.cpp
     dinrail/PluginUtils.cpp
