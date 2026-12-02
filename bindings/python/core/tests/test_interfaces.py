@@ -3,9 +3,24 @@
 
 import datetime
 
+import numpy as np
 import pytest
 
 import dinrail
+
+
+def assert_outputs(actual, *expected):
+    # Output vectors are numpy arrays, so the results can not be compared with ==.
+    assert isinstance(actual, tuple)
+    assert len(actual) == len(expected)
+    for actual_value, expected_value in zip(actual, expected):
+        if isinstance(expected_value, list):
+            assert isinstance(actual_value, np.ndarray)
+            assert actual_value.dtype == np.float64
+            assert actual_value.shape == (len(expected_value),)
+            np.testing.assert_array_equal(actual_value, expected_value)
+        else:
+            assert actual_value == expected_value
 
 
 def is_native_device_available(name):
@@ -101,23 +116,23 @@ def test_encoders(controlboard):
     assert encoders.getAxes() == (3, True)
 
     assert simulation.setEncoders([1.0, 2.0, 3.0])
-    assert encoders.getEncoders() == ([1.0, 2.0, 3.0], True)
+    assert_outputs(encoders.getEncoders(), [1.0, 2.0, 3.0], True)
     assert simulation.setEncoder(1, 5.0)
     assert encoders.getEncoder(1) == (5.0, True)
     assert encoders.getEncoder(10) == (None, False)
 
     assert simulation.setEncodersTimed([1.0, 2.0, 3.0], [0.1, 0.2, 0.3])
-    assert encoders.getEncodersTimed() == ([1.0, 2.0, 3.0], [0.1, 0.2, 0.3], True)
+    assert_outputs(encoders.getEncodersTimed(), [1.0, 2.0, 3.0], [0.1, 0.2, 0.3], True)
     assert simulation.setEncoderTimed(0, 4.0, 0.5)
     assert encoders.getEncoderTimed(0) == (4.0, 0.5, True)
 
     assert simulation.setEncoderSpeeds([1.0, 1.5, 2.0])
-    assert encoders.getEncoderSpeeds() == ([1.0, 1.5, 2.0], True)
+    assert_outputs(encoders.getEncoderSpeeds(), [1.0, 1.5, 2.0], True)
     assert simulation.setEncoderSpeed(2, 3.0)
     assert encoders.getEncoderSpeed(2) == (3.0, True)
 
     assert simulation.setEncoderAccelerations([4.0, 5.0, 6.0])
-    assert encoders.getEncoderAccelerations() == ([4.0, 5.0, 6.0], True)
+    assert_outputs(encoders.getEncoderAccelerations(), [4.0, 5.0, 6.0], True)
     assert simulation.setEncoderAcceleration(0, 7.0)
     assert encoders.getEncoderAcceleration(0) == (7.0, True)
 
@@ -133,7 +148,7 @@ def test_motor(controlboard):
     assert motor.getNumberOfMotors() == (3, True)
 
     assert simulation.setTemperatures([20.0, 30.0, 40.0])
-    assert motor.getTemperatures() == ([20.0, 30.0, 40.0], True)
+    assert_outputs(motor.getTemperatures(), [20.0, 30.0, 40.0], True)
     assert simulation.setTemperature(1, 35.0)
     assert motor.getTemperature(1) == (35.0, True)
 
@@ -154,22 +169,22 @@ def test_motor_encoders(controlboard):
     assert encoders.getMotorEncoderCountsPerRevolution(0)[1] is True
 
     assert simulation.setMotorEncoders([1.0, 2.0, 3.0])
-    assert encoders.getMotorEncoders() == ([1.0, 2.0, 3.0], True)
+    assert_outputs(encoders.getMotorEncoders(), [1.0, 2.0, 3.0], True)
     assert simulation.setMotorEncoder(1, 9.0)
     assert encoders.getMotorEncoder(1) == (9.0, True)
 
     assert simulation.setMotorEncodersTimed([1.0, 2.0, 3.0], [0.1, 0.2, 0.3])
-    assert encoders.getMotorEncodersTimed() == ([1.0, 2.0, 3.0], [0.1, 0.2, 0.3], True)
+    assert_outputs(encoders.getMotorEncodersTimed(), [1.0, 2.0, 3.0], [0.1, 0.2, 0.3], True)
     assert simulation.setMotorEncoderTimed(0, 4.0, 0.5)
     assert encoders.getMotorEncoderTimed(0) == (4.0, 0.5, True)
 
     assert simulation.setMotorEncoderSpeeds([1.0, 2.0, 3.0])
-    assert encoders.getMotorEncoderSpeeds() == ([1.0, 2.0, 3.0], True)
+    assert_outputs(encoders.getMotorEncoderSpeeds(), [1.0, 2.0, 3.0], True)
     assert simulation.setMotorEncoderSpeed(0, 8.0)
     assert encoders.getMotorEncoderSpeed(0) == (8.0, True)
 
     assert simulation.setMotorEncoderAccelerations([1.0, 2.0, 3.0])
-    assert encoders.getMotorEncoderAccelerations() == ([1.0, 2.0, 3.0], True)
+    assert_outputs(encoders.getMotorEncoderAccelerations(), [1.0, 2.0, 3.0], True)
     assert simulation.setMotorEncoderAcceleration(0, 8.0)
     assert encoders.getMotorEncoderAcceleration(0) == (8.0, True)
 
@@ -193,7 +208,8 @@ def test_impedance_all_set_points(controlboard):
     assert control.getSetPoint(0) == (1.0, 2.0, 3.0, 4.0, 5.0, True)
 
     assert control.setSetPoints([1, 2], [1.0, 2.0], [0.1, 0.2], [3.0, 4.0], [5.0, 6.0], [7.0, 8.0])
-    assert control.getSetPoints([2, 1]) == (
+    assert_outputs(
+        control.getSetPoints([2, 1]),
         [2.0, 1.0],
         [0.2, 0.1],
         [4.0, 3.0],
@@ -203,7 +219,8 @@ def test_impedance_all_set_points(controlboard):
     )
 
     assert control.setSetPoints([1.0] * 3, [2.0] * 3, [3.0] * 3, [4.0] * 3, [5.0] * 3)
-    assert control.getSetPoints(3) == (
+    assert_outputs(
+        control.getSetPoints(3),
         [1.0] * 3,
         [2.0] * 3,
         [3.0] * 3,
@@ -239,7 +256,7 @@ def test_three_axis_vector_sensors(sensors):
     assert gyroscopes.getThreeAxisGyroscopeStatus(0) == dinrail.MAS_status.MAS_OK
 
     assert simulation.setThreeAxisGyroscopeMeasure(0, [1.0, 2.0, 3.0], 1.5)
-    assert gyroscopes.getThreeAxisGyroscopeMeasure(0) == ([1.0, 2.0, 3.0], 1.5, True)
+    assert_outputs(gyroscopes.getThreeAxisGyroscopeMeasure(0), [1.0, 2.0, 3.0], 1.5, True)
     assert simulation.setThreeAxisGyroscopeStatus(0, dinrail.MAS_status.MAS_ERROR)
     assert gyroscopes.getThreeAxisGyroscopeStatus(0) == dinrail.MAS_status.MAS_ERROR
 
@@ -272,7 +289,7 @@ def test_sensors_with_vector_measure(sensors, interface, simulation_interface, s
 
     measure = [float(i) for i in range(size)]
     assert getattr(simulation, f"set{suffix}Measure")(1, measure, 2.5)
-    assert getattr(sensor, f"get{suffix}Measure")(1) == (measure, 2.5, True)
+    assert_outputs(getattr(sensor, f"get{suffix}Measure")(1), measure, 2.5, True)
     assert getattr(simulation, f"set{suffix}Status")(1, dinrail.MAS_status.MAS_OVF)
     assert getattr(sensor, f"get{suffix}Status")(1) == dinrail.MAS_status.MAS_OVF
 
@@ -291,7 +308,8 @@ def test_orientation_sensors(sensors):
     assert orientations.getOrientationSensorStatus(0) == dinrail.MAS_status.MAS_OK
 
     assert simulation.setOrientationSensorMeasureAsRollPitchYaw(0, [10.0, 20.0, 30.0], 1.0)
-    assert orientations.getOrientationSensorMeasureAsRollPitchYaw(0) == (
+    assert_outputs(
+        orientations.getOrientationSensorMeasureAsRollPitchYaw(0),
         [10.0, 20.0, 30.0],
         1.0,
         True,
@@ -312,7 +330,7 @@ def test_temperature_sensors(sensors):
 
     assert simulation.setTemperatureSensorMeasure(0, 36.5, 2.0)
     assert temperatures.getTemperatureSensorMeasure(0) == (36.5, 2.0, True)
-    assert temperatures.getTemperatureSensorMeasureAsVector(0) == ([36.5], 2.0, True)
+    assert_outputs(temperatures.getTemperatureSensorMeasureAsVector(0), [36.5], 2.0, True)
     assert simulation.setTemperatureSensorStatus(0, dinrail.MAS_status.MAS_UNKNOWN)
     assert temperatures.getTemperatureSensorStatus(0) == dinrail.MAS_status.MAS_UNKNOWN
 
