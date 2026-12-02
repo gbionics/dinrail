@@ -57,8 +57,12 @@ std::optional<std::string> readMachineId()
     char buffer[256];
     DWORD size = sizeof(buffer);
     DWORD type = 0;
-    const LSTATUS status
-        = RegQueryValueExA(key, "MachineGuid", nullptr, &type, reinterpret_cast<BYTE*>(buffer), &size);
+    const LSTATUS status = RegQueryValueExA(key,
+                                            "MachineGuid",
+                                            nullptr,
+                                            &type,
+                                            reinterpret_cast<BYTE*>(buffer),
+                                            &size);
     RegCloseKey(key);
     if (status != ERROR_SUCCESS || type != REG_SZ)
     {

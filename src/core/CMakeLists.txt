@@ -15,6 +15,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     include(${DINRAIL_CMAKE_MODULES_PATH}/DinrailCMakeCommon.cmake)
     option(DINRAIL_ENABLE_INTEROP_PLUGINS "Enable support for loading and using interop plugins." ON)
     mark_as_advanced(DINRAIL_ENABLE_INTEROP_PLUGINS)
+    option(DINRAIL_USES_OPENCV "Enable the dinrail interfaces that depend on OpenCV" OFF)
 endif()
 
 # Create the library
@@ -89,6 +90,20 @@ if(WIN32)
     target_link_libraries(dinrail PRIVATE advapi32)
 endif()
 
+set(_dinrail_dependencies sharedlibpp)
+
+if(DINRAIL_USES_OPENCV)
+    # Only the OpenCV core module is needed, as the interfaces just use cv::Mat and cv::Matx
+    find_package(OpenCV 5 REQUIRED COMPONENTS core)
+    target_sources(dinrail
+        PRIVATE
+        dinrail/IMultipleImages.h
+        dinrail/MultipleImages.cpp
+    )
+    target_link_libraries(dinrail PUBLIC opencv_core)
+    list(APPEND _dinrail_dependencies "OpenCV 5 COMPONENTS core")
+endif()
+
 # To use std::span
 target_compile_features(dinrail PUBLIC cxx_std_20)
 
@@ -104,9 +119,14 @@ install(TARGETS dinrail
     EXPORT ${PROJECT_NAME})
 
 # Install headers
+set(_dinrail_header_excludes)
+if(NOT DINRAIL_USES_OPENCV)
+    list(APPEND _dinrail_header_excludes PATTERN "IMultipleImages.h" EXCLUDE)
+endif()
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/dinrail
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
-    FILES_MATCHING PATTERN "*.h")
+    FILES_MATCHING PATTERN "*.h"
+    ${_dinrail_header_excludes})
 
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/include/dinrail/Config.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/dinrail)
@@ -125,7 +145,7 @@ install_basic_package_files(${PROJECT_NAME}
                             EXPORT ${PROJECT_NAME}
                             VARS_PREFIX ${PROJECT_NAME}
                             CONFIG_TEMPLATE ${CMAKE_CURRENT_SOURCE_DIR}/dinrail-config.cmake.in
-                            DEPENDENCIES sharedlibpp)
+                            DEPENDENCIES ${_dinrail_dependencies})
 
 install(FILES ${DINRAIL_CMAKE_MODULES_PATH}/DinrailAddDevice.cmake
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/dinrail)
