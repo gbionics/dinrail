@@ -10,6 +10,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 
 namespace dinrail
@@ -43,8 +44,8 @@ struct BatteryEvent
 {
     /** Time at which the event occurred, as a duration in nanoseconds. */
     std::chrono::nanoseconds timestamp{0};
-    /** Description of the event. */
-    std::string message;
+    /** Event code. */
+    std::uint32_t code{0};
 };
 
 /**
@@ -103,7 +104,6 @@ public:
      */
     virtual Status getBatteryInfo(std::string& batteryInfo) = 0;
 
-
     /**
      * @brief Get the voltage (V) of individual battery cells.
      * @param cellVoltages Output vector receiving the cell voltages.
@@ -113,11 +113,11 @@ public:
 
     /**
      * @brief Get the most recent events reported by the battery.
-      * @param events Caller-owned output vector; its size is the maximum number of events to retrieve.
+     * @param events Caller-owned output vector; its size is the maximum number of events to
+     * retrieve.
      * @return The outcome of the operation.
      */
-     virtual Status getBatteryLatestEvents(VectorProxy<BatteryEvent>::Ref events) = 0;
-
+    virtual Status getBatteryLatestEvents(VectorProxy<BatteryEvent>::Ref events) = 0;
 };
 
 /**

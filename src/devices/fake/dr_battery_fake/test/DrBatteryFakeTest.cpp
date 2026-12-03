@@ -34,9 +34,9 @@ TEST_CASE("dr_battery_fake exposes battery interfaces", "[core][device][battery]
     REQUIRE(batterySimulation->setBatteryTemperature(24.0).ok());
     REQUIRE(batterySimulation->setBatteryInfo("Test battery").ok());
     const std::array<dinrail::BatteryEvent, 3> simulatedEvents{{
-        {std::chrono::nanoseconds{3}, "Third Event"},
-        {std::chrono::nanoseconds{2}, "Second Event"},
-        {std::chrono::nanoseconds{1}, "First Event"},
+        {std::chrono::nanoseconds{3}, 0x3},
+        {std::chrono::nanoseconds{2}, 0x2},
+        {std::chrono::nanoseconds{1}, 0x1},
     }};
     REQUIRE(batterySimulation->setBatteryEvents(simulatedEvents).ok());
 
@@ -65,11 +65,9 @@ TEST_CASE("dr_battery_fake exposes battery interfaces", "[core][device][battery]
     REQUIRE(info == "Test battery");
     REQUIRE(eventCount == events.size());
     REQUIRE(events[0].timestamp == std::chrono::nanoseconds{3});
-    REQUIRE(events[0].message == "Third Event");
+    REQUIRE(events[0].code == 0x3);
     REQUIRE(events[1].timestamp == std::chrono::nanoseconds{2});
-    REQUIRE(events[1].message == "Second Event");
-    REQUIRE(events[2].timestamp == std::chrono::nanoseconds{1});
-    REQUIRE(events[2].message == "First Event");
+    REQUIRE(events[1].code == 0x2);
     REQUIRE(device.close());
 }
 

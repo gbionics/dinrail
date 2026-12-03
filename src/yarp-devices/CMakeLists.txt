@@ -27,6 +27,7 @@ add_subdirectory(shared)
 
 add_subdirectory(dr_profilometer2d_nwc_yarp)
 add_subdirectory(dr_profilometer2d_nws_yarp)
+add_subdirectory(dr_battery_nws_yarp)
 add_subdirectory(dr_controlboard_nwc_yarp)
 add_subdirectory(dr_controlboard_nws_yarp)
 add_subdirectory(dr_controlboard_remapper)

@@ -114,8 +114,8 @@ Status DrBatteryFake::getBatteryInfo(std::string& batteryInfo)
     return OkStatus();
 }
 
-Status DrBatteryFake::getBatteryCellsVoltage(VectorProxy<double>::Ref cellVoltages,
-                                             std::size_t& cellCount)
+Status
+DrBatteryFake::getBatteryCellsVoltage(VectorProxy<double>::Ref cellVoltages, std::size_t& cellCount)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_opened)
