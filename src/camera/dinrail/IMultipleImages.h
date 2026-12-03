@@ -11,6 +11,7 @@
 #include <opencv2/core/matx.hpp>
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -158,19 +159,27 @@ struct CameraIntrinsics
 
     /**
      * @brief Name of the distortion model,
-     * (for example `plumb_bob`, `rational_polynomial` or `equidistant`).
      *
-     * An empty string means that the image has no distortion.
+     * If not set, the image is considered undistorted.
      */
-    std::string distortionModel;
+    std::optional<std::string> distortionModel;
 
     /**
      * @brief Distortion coefficients, ordered as in OpenCV (for example `[k1, k2, p1, p2, k3]`
      * for the `plumb_bob` model).
      *
-     * Empty if the image has no distortion.
+     * If not set, the image is considered undistorted.
      */
-    std::vector<double> distortionCoefficients;
+    std::optional<std::vector<double>> distortionCoefficients;
+
+    /**
+     * @brief Check if the camera has distortion parameters set.
+     * @return true if both the distortion model and coefficients are set, false otherwise.
+     */
+    bool hasDistortion() const
+    {
+        return distortionModel.has_value() && distortionCoefficients.has_value();
+    }
 };
 
 /**
