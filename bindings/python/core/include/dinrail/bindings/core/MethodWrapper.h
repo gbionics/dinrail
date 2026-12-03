@@ -7,6 +7,7 @@
 #include <dinrail/Status.h>
 #include <dinrail/VectorProxy.h>
 
+#include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
@@ -16,6 +17,44 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+namespace dinrail::bindings::core
+{
+
+/**
+ * @brief Vector of doubles that is returned to Python as a one-dimensional `numpy.ndarray`.
+ *
+ * The conversion to Python takes ownership of the data without copying it.
+ */
+struct NumpyVector
+{
+    std::vector<double> values;
+};
+
+} // namespace dinrail::bindings::core
+
+namespace pybind11::detail
+{
+
+template <> struct type_caster<::dinrail::bindings::core::NumpyVector>
+{
+    PYBIND11_TYPE_CASTER(::dinrail::bindings::core::NumpyVector, const_name("numpy.ndarray"));
+
+    // NumpyVector is only meant to be returned to Python.
+    bool load(handle, bool)
+    {
+        return false;
+    }
+
+    static handle cast(::dinrail::bindings::core::NumpyVector src, return_value_policy, handle)
+    {
+        auto* values = new std::vector<double>(std::move(src.values));
+        capsule owner(values, [](void* ptr) { delete static_cast<std::vector<double>*>(ptr); });
+        return array_t<double>(values->size(), values->data(), owner).release();
+    }
+};
+
+} // namespace pybind11::detail
 
 namespace dinrail::bindings::core
 {
@@ -118,21 +157,22 @@ template <class P> struct Param<P, std::enable_if_t<std::is_pointer_v<P>>>
     }
 };
 
-// Vector outputs are lists, sized in advance as requested by the size function of the method.
+// Vector outputs are numpy arrays, sized in advance as requested by the size function of the
+// method.
 template <> struct Param<::dinrail::VectorProxy<double>::Ref>
 {
     static constexpr bool isOutput = true;
     using Input = void;
-    using Storage = std::vector<double>;
+    using Storage = NumpyVector;
 
     static Storage makeOutput(std::size_t size)
     {
-        return Storage(size);
+        return Storage{std::vector<double>(size)};
     }
 
     static ::dinrail::VectorProxy<double>::Ref pass(Storage& storage)
     {
-        return ::dinrail::VectorProxy<double>::Ref(storage);
+        return ::dinrail::VectorProxy<double>::Ref(storage.values);
     }
 
     static auto collect(Storage& storage, bool success)
@@ -332,7 +372,9 @@ auto makeWrapper(F function, SizeFunction outputSize, std::tuple<Ps...>*)
  *   `bool getEncoder(int j, double* value)` becomes `getEncoder(j) -> (float | None, bool)`;
  * - an output is `None` if the C++ method returned `false` or a non-ok `Status`, so that
  *   partially filled outputs are never exposed;
- * - input vectors (`VectorProxy<const T>::Ref`) are Python lists.
+ * - output vectors (`VectorProxy<double>::Ref`) are `numpy.ndarray` of `float64`;
+ * - input vectors (`VectorProxy<const T>::Ref`) are Python lists (or any sequence of numbers, e.g.
+ *   a `numpy.ndarray`).
  *
  * If the C++ method has no output parameters, its return value is returned as it is. If it returns
  * `void`, only the outputs are returned (a single value if there is just one output).

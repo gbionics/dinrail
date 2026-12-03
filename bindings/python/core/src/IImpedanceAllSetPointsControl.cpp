@@ -66,9 +66,9 @@ void CreateIImpedanceAllSetPointsControl(pybind11::module_& module)
                                            OutVector(damping));
                 }
                 // As for the methods using wrapMethod, outputs are None if the call failed.
-                using Output = std::optional<std::vector<double>>;
+                using Output = std::optional<NumpyVector>;
                 const auto output = [ok](std::vector<double>& values) {
-                    return ok ? Output(std::move(values)) : Output(std::nullopt);
+                    return ok ? Output(NumpyVector{std::move(values)}) : Output(std::nullopt);
                 };
                 return std::make_tuple(output(pos),
                                        output(vel),
