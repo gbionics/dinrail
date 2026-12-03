@@ -283,16 +283,23 @@ public:
      * size, no memory is allocated for the entries that are already present in @p transforms,
      * so the same object can be passed to successive calls to avoid memory allocations.
      *
+     * As the extrinsics can change over time (for example if the camera is mounted on a moving
+     * part of the robot), the call also returns their timestamp. Whenever possible, the stamp
+     * is the same as the one of the last set of images returned by getImages(), so that images
+     * and extrinsics can be matched.
+     *
      * @param referenceFrameName Name of the frame with respect to which the extrinsics are
      * obtained.
      * @param transforms Output map receiving the homogeneous transform of each image, indexed by
      * image name.
+     * @param stamp Optional output pointer receiving the timestamp of the extrinsics. Pass
+     * `nullptr` if the timestamp is not needed.
      * @return The outcome of the operation. `StatusCode::NotFound` if no frame named
      * @p referenceFrameName exists.
      */
-    virtual Status
-    getImagesExtrinsics(const std::string& referenceFrameName,
-                        std::unordered_map<std::string, cv::Matx44d>& transforms) = 0;
+    virtual Status getImagesExtrinsics(const std::string& referenceFrameName,
+                                       std::unordered_map<std::string, cv::Matx44d>& transforms,
+                                       Stamp* stamp = nullptr) = 0;
 };
 
 /**
@@ -344,18 +351,21 @@ public:
      * @brief Set the simulated extrinsic parameters of the images with respect to a given frame.
      *
      * After a successful call, `IMultipleImages::getImagesExtrinsics()` reports @p transforms
-     * when called with @p referenceFrameName. The transforms have the same meaning as the ones
-     * returned by `IMultipleImages::getImagesExtrinsics()`.
+     * and @p stamp when called with @p referenceFrameName. The transforms and the stamp have the
+     * same meaning as the ones returned by `IMultipleImages::getImagesExtrinsics()`.
      *
      * @param referenceFrameName Name of the frame with respect to which the extrinsics are
      * expressed.
      * @param transforms Homogeneous transform of each image, indexed by image name.
+     * @param stamp The timestamp of the extrinsics. Use the stamp passed to setImages() to
+     * simulate extrinsics that are synchronized with the last images.
      * @return The outcome of the operation. `StatusCode::NotFound` if @p transforms contains an
      * image name that does not exist.
      */
     virtual Status
     setImagesExtrinsics(const std::string& referenceFrameName,
-                        const std::unordered_map<std::string, cv::Matx44d>& transforms) = 0;
+                        const std::unordered_map<std::string, cv::Matx44d>& transforms,
+                        const Stamp& stamp) = 0;
 };
 
 } // namespace dinrail
