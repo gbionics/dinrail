@@ -13,6 +13,8 @@
 #include <dinrail/bindings/core/IMotor.h>
 #include <dinrail/bindings/core/IMotorEncoders.h>
 #include <dinrail/bindings/core/IPreciselyTimed.h>
+#include <dinrail/bindings/core/IProfilometer2D.h>
+#include <dinrail/bindings/core/IProfilometer2DControl.h>
 #include <dinrail/bindings/core/Module.h>
 #include <dinrail/bindings/core/MultipleAnalogSensorsInterfaces.h>
 #include <dinrail/bindings/core/Parameters.h>
@@ -39,6 +41,8 @@ void CreateModule(pybind11::module_& module)
     CreateIMotor(module);
     CreateIMotorEncoders(module);
     CreateIPreciselyTimed(module);
+    CreateIProfilometer2D(module);
+    CreateIProfilometer2DControl(module);
     CreateMultipleAnalogSensorsInterfaces(module);
 }
 

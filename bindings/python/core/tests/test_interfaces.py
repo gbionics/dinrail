@@ -331,3 +331,25 @@ def test_joypad_interface_is_bound():
     ]:
         assert hasattr(dinrail.IJoypadControl, method)
     assert dinrail.JoypadDeviceEvent.Connected != dinrail.JoypadDeviceEvent.NoEvent
+
+
+def test_profilometer2d_interfaces_are_bound():
+    # No fake profilometer device is available in dinrail, so only the bindings are checked.
+    for method in [
+        "getProfilometer2DStatus",
+        "getProfilometer2DFrameName",
+        "getProfileSize",
+        "getProfileMeasurementRange",
+        "getProfile",
+    ]:
+        assert hasattr(dinrail.IProfilometer2D, method)
+    for method in ["startAcquisition", "stopAcquisition", "getAcquisitionState"]:
+        assert hasattr(dinrail.IProfilometer2DControl, method)
+    assert int(dinrail.Profilometer2DStatus.WaitingForFirstRead) == 4
+    assert (
+        dinrail.Profilometer2DAcquisitionState.Acquiring
+        != dinrail.Profilometer2DAcquisitionState.Stopped
+    )
+    measurement_range = dinrail.Profilometer2DMeasurementRange()
+    measurement_range.zMax = 0.5
+    assert measurement_range.zMax == 0.5

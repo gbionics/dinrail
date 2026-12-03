@@ -14,6 +14,8 @@ set(DINRAIL_BINDINGS_CORE_SRC
     src/IMotor.cpp
     src/IMotorEncoders.cpp
     src/IPreciselyTimed.cpp
+    src/IProfilometer2D.cpp
+    src/IProfilometer2DControl.cpp
     src/Module.cpp
     src/MultipleAnalogSensorsInterfaces.cpp
     src/Parameters.cpp
@@ -33,6 +35,8 @@ set(DINRAIL_BINDINGS_CORE_HDR
     ${H_PREFIX}/IMotorEncoders.h
     ${H_PREFIX}/InterfaceRegistry.h
     ${H_PREFIX}/IPreciselyTimed.h
+    ${H_PREFIX}/IProfilometer2D.h
+    ${H_PREFIX}/IProfilometer2DControl.h
     ${H_PREFIX}/MethodWrapper.h
     ${H_PREFIX}/Module.h
     ${H_PREFIX}/MultipleAnalogSensorsInterfaces.h
