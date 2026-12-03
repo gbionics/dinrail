@@ -90,7 +90,7 @@ public:
     virtual Status getBatteryStatus(BatteryStatus& status) = 0;
 
     /**
-     * @brief Get the battery temperature.
+     * @brief Get the battery temperature (°C).
      * @param temperature Output variable receiving the temperature measurement.
      * @return The outcome of the operation.
      */
@@ -107,21 +107,16 @@ public:
     /**
      * @brief Get the voltage (V) of individual battery cells.
      * @param cellVoltages Output vector receiving the cell voltages.
-     * @param cellCount The number of cells written to the output vector.
      * @return The outcome of the operation.
      */
-    virtual Status getBatteryCellsVoltage(VectorProxy<double>::Ref cellVoltages,
-                                          std::size_t& cellCount) = 0;
+    virtual Status getBatteryCellsVoltage(VectorProxy<double>::Ref cellVoltages) = 0;
 
     /**
      * @brief Get the most recent events reported by the battery.
-      * @param events Caller-owned output vector; its size is the maximum number of events to
-      * retrieve.
-      * @param eventCount The number of events written, newest first.
+      * @param events Caller-owned output vector; its size is the maximum number of events to retrieve.
      * @return The outcome of the operation.
      */
-     virtual Status getBatteryLatestEvents(VectorProxy<BatteryEvent>::Ref events,
-                                                        std::size_t& eventCount) = 0;
+     virtual Status getBatteryLatestEvents(VectorProxy<BatteryEvent>::Ref events) = 0;
 
 };
 
@@ -180,6 +175,13 @@ public:
      * @return The outcome of the operation.
      */
     virtual Status setBatteryInfo(const std::string& batteryInfo) = 0;
+
+    /**
+     * @brief Set the simulated battery cells voltage (V), ordered from the first to the last cell.
+     * @param cellVoltages The cell voltages to report.
+     * @return The outcome of the operation.
+     */
+    virtual Status setBatteryCellsVoltage(VectorProxy<const double>::Ref cellVoltages) = 0;
 
     /**
      * @brief Set the simulated battery events, ordered newest first.

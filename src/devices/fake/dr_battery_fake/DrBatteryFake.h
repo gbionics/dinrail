@@ -32,8 +32,8 @@ public:
     Status getBatteryStatus(BatteryStatus& status) override;
     Status getBatteryTemperature(double& temperature) override;
     Status getBatteryInfo(std::string& batteryInfo) override;
-    Status getBatteryLatestEvents(VectorProxy<BatteryEvent>::Ref events,
-                                  std::size_t& eventCount) override;
+    Status getBatteryCellsVoltage(VectorProxy<double>::Ref cellVoltages) override;
+    Status getBatteryLatestEvents(VectorProxy<BatteryEvent>::Ref events) override;
 
     Status setBatteryVoltage(double voltage) override;
     Status setBatteryCurrent(double current) override;
@@ -41,6 +41,7 @@ public:
     Status setBatteryStatus(BatteryStatus status) override;
     Status setBatteryTemperature(double temperature) override;
     Status setBatteryInfo(const std::string& batteryInfo) override;
+    Status setBatteryCellsVoltage(VectorProxy<const double>::Ref cellVoltages) override;
     Status setBatteryEvents(const VectorProxy<const BatteryEvent>::Ref events) override;
 
 private:

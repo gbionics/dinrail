@@ -114,6 +114,20 @@ Status DrBatteryFake::getBatteryInfo(std::string& batteryInfo)
     return OkStatus();
 }
 
+Status DrBatteryFake::getBatteryCellsVoltage(VectorProxy<double>::Ref cellVoltages,
+                                             std::size_t& cellCount)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_opened)
+    {
+        return deviceNotOpenStatus();
+    }
+
+    cellCount = std::min(static_cast<std::size_t>(cellVoltages.size()), m_cellsVoltage.size());
+    std::copy_n(m_cellsVoltage.begin(), cellCount, cellVoltages.begin());
+    return OkStatus();
+}
+
 Status DrBatteryFake::getBatteryLatestEvents(VectorProxy<BatteryEvent>::Ref events,
                                              std::size_t& eventCount)
 {
@@ -201,6 +215,19 @@ Status DrBatteryFake::setBatteryInfo(const std::string& batteryInfo)
     }
 
     m_info = batteryInfo;
+    return OkStatus();
+}
+
+Status DrBatteryFake::setBatteryCellsVoltage(VectorProxy<const double>::Ref cellVoltages)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_opened)
+    {
+        return deviceNotOpenStatus();
+    }
+
+    m_cellsVoltage.resize(cellVoltages.size());
+    std::copy_n(cellVoltages.begin(), cellVoltages.size(), m_cellsVoltage.begin());
     return OkStatus();
 }
 
