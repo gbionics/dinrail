@@ -40,6 +40,13 @@ public:
     virtual ~ISignalProducers();
 
     /**
+     * @brief Get the names of all the producers of the signals of the device.
+     * @param producerNames Output vector receiving the names of all the producers, each one
+     * listed once. Any previous content is replaced.
+     * @return The outcome of the operation.
+     */
+    virtual Status getProducers(std::vector<std::string>& producerNames) const = 0;
+    /**
      * @brief Get the producer of a given signal.
      * @param signalName Name of the signal.
      * @param producerName Output string receiving the machine-dependent, process-independent
