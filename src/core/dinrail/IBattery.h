@@ -62,21 +62,21 @@ public:
     virtual ~IBattery();
 
     /**
-     * @brief Get the instantaneous battery voltage.
+     * @brief Get the instantaneous battery voltage (V).
      * @param voltage Output variable receiving the voltage measurement.
      * @return The outcome of the operation.
      */
     virtual Status getBatteryVoltage(double& voltage) = 0;
 
     /**
-     * @brief Get the instantaneous battery current.
+     * @brief Get the instantaneous battery current (A).
      * @param current Output variable receiving the current measurement.
      * @return The outcome of the operation.
      */
     virtual Status getBatteryCurrent(double& current) = 0;
 
     /**
-     * @brief Get the battery state of charge.
+     * @brief Get the battery state of charge (%).
      * @param charge Output variable receiving the charge percentage in the range [0, 100].
      * @return The outcome of the operation.
      */
@@ -103,6 +103,16 @@ public:
      */
     virtual Status getBatteryInfo(std::string& batteryInfo) = 0;
 
+
+    /**
+     * @brief Get the voltage (V) of individual battery cells.
+     * @param cellVoltages Output vector receiving the cell voltages.
+     * @param cellCount The number of cells written to the output vector.
+     * @return The outcome of the operation.
+     */
+    virtual Status getBatteryCellsVoltage(VectorProxy<double>::Ref cellVoltages,
+                                          std::size_t& cellCount) = 0;
+
     /**
      * @brief Get the most recent events reported by the battery.
       * @param events Caller-owned output vector; its size is the maximum number of events to
@@ -112,6 +122,7 @@ public:
      */
      virtual Status getBatteryLatestEvents(VectorProxy<BatteryEvent>::Ref events,
                                                         std::size_t& eventCount) = 0;
+
 };
 
 /**
