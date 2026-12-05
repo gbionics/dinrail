@@ -1,0 +1,373 @@
+// SPDX-FileCopyrightText: Generative Bionics S.R.L.
+// SPDX-License-Identifier: BSD-3-Clause
+
+#ifndef DINRAIL_IMULTIPLEIMAGES_H
+#define DINRAIL_IMULTIPLEIMAGES_H
+
+#include <dinrail/IPreciselyTimed.h>
+#include <dinrail/Status.h>
+
+#include <opencv2/core/mat.hpp>
+#include <opencv2/core/matx.hpp>
+
+#include <algorithm>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace dinrail
+{
+
+/**
+ * @brief Predefined formats for the images of IMultipleImages.
+ *
+ * Devices are not limited to these formats, but images in these formats should always follow
+ * the layout described here, so that consumers can rely on it. The formats are described in
+ * terms of the type of the `cv::Mat` that stores them, see imageFormatToOpenCVType().
+ */
+enum class ImageFormat
+{
+    /**
+     * @brief 8-bit BGR image (`CV_8UC3`).
+     *
+     * Each pixel has three 8-bit channels, stored in the order blue, green, red, which is the
+     * default order of OpenCV (for example in `cv::imshow` and `cv::imwrite`).
+     */
+    BGR8,
+
+    /**
+     * @brief 8-bit BGRA image (`CV_8UC4`).
+     *
+     * Each pixel has four 8-bit channels, stored in the order blue, green, red, alpha, which is
+     * the default order of OpenCV. The alpha channel is not premultiplied, and the value 255
+     * means fully opaque.
+     */
+    BGRA8,
+
+    /**
+     * @brief 16-bit depth image (`CV_16UC1`).
+     *
+     * Each pixel is an unsigned 16-bit integer containing the distance along the optical axis
+     * of the camera (i.e. the z coordinate in the camera optical frame) in millimetres. The
+     * value 0 means that no measurement is available for the pixel.
+     */
+    DEPTH16,
+};
+
+/**
+ * @brief Get the type of the `cv::Mat` used to store an image in a predefined format.
+ * @param format The image format.
+ * @return The OpenCV type, to be used for example in `cv::Mat::create`.
+ */
+constexpr int imageFormatToOpenCVType(ImageFormat format)
+{
+    switch (format)
+    {
+    case ImageFormat::BGR8:
+        return CV_8UC3;
+    case ImageFormat::BGRA8:
+        return CV_8UC4;
+    case ImageFormat::DEPTH16:
+        return CV_16UC1;
+    }
+    return -1;
+}
+
+/**
+ * @brief Check if an image has the type of a predefined format.
+ *
+ * As the channel order and the unit of measure are not stored in a `cv::Mat`, this only checks
+ * the type of the image, i.e. its depth and number of channels.
+ *
+ * @param image The image to check.
+ * @param format The format.
+ * @return true if the type of @p image is the one used by @p format, false otherwise.
+ */
+inline bool hasImageFormat(const cv::Mat& image, ImageFormat format)
+{
+    return image.type() == imageFormatToOpenCVType(format);
+}
+
+/**
+ * @brief An image of a set of synchronized images, with its validity.
+ */
+struct ImageSample
+{
+    /**
+     * @brief The image.
+     *
+     * Its content can be used only if @ref valid is true. If @ref valid is false, the content
+     * is unspecified (for example, it can be empty or contain an older image), but the memory
+     * of the `cv::Mat` is kept to be reused by the following calls.
+     */
+    cv::Mat image;
+
+    /**
+     * @brief Whether the image is valid.
+     *
+     * An image is not valid if it did not arrive on time, and for this reason it cannot be
+     * considered synchronized with the other images of the set.
+     */
+    bool valid{false};
+};
+
+/**
+ * @brief A set of synchronized images, indexed by image name.
+ */
+struct MultipleImagesData
+{
+    /**
+     * @brief Timestamp shared by all the valid images.
+     *
+     * The valid images are considered synchronized, i.e. acquired at the same time, and for
+     * this reason they share one timestamp. Use toSeconds() to convert it to a timestamp in
+     * seconds, for example to compare it with the one of other sensors.
+     */
+    Stamp stamp;
+
+    /**
+     * @brief The images, indexed by image name.
+     */
+    std::unordered_map<std::string, ImageSample> images;
+
+    /**
+     * @brief Check if all the images are valid.
+     * @return true if all the images are valid (also if there are no images), false otherwise.
+     */
+    bool allImagesValid() const
+    {
+        return std::all_of(images.begin(), images.end(), [](const auto& entry) {
+            return entry.second.valid;
+        });
+    }
+};
+
+/**
+ * @brief Intrinsic parameters of the camera that acquires an image.
+ */
+struct CameraIntrinsics
+{
+    /**
+     * @brief Camera matrix, i.e. `[fx 0 cx; 0 fy cy; 0 0 1]`, with focal lengths and principal
+     * point expressed in pixels.
+     *
+     * The size of the image is not part of the intrinsics, as it is the size of the `cv::Mat`
+     * returned by IMultipleImages::getImages().
+     */
+    cv::Matx33d cameraMatrix{cv::Matx33d::eye()};
+
+    /**
+     * @brief Name of the distortion model,
+     *
+     * If not set, the image is considered undistorted.
+     */
+    std::optional<std::string> distortionModel;
+
+    /**
+     * @brief Distortion coefficients, ordered as in OpenCV (for example `[k1, k2, p1, p2, k3]`
+     * for the `plumb_bob` model).
+     *
+     * If not set, the image is considered undistorted.
+     */
+    std::optional<std::vector<double>> distortionCoefficients;
+
+    /**
+     * @brief Check if the camera has distortion parameters set.
+     * @return true if both the distortion model and coefficients are set, false otherwise.
+     */
+    bool hasDistortion() const
+    {
+        return distortionModel.has_value() && distortionCoefficients.has_value();
+    }
+};
+
+/**
+ * @brief Read-only interface for devices that provide multiple synchronized images.
+ *
+ * Each image is identified by a name, unique within the device. All the valid images
+ * returned by a single call to getImages() are synchronized, and share the same timestamp.
+ *
+ * The images should use the predefined formats described by ImageFormat whenever possible, so
+ * that consumers can rely on a known layout (BGR, BGRA, or depth in millimetres).
+ *
+ * This interface is part of the `dinrail-camera` library, that is only built if dinrail is
+ * compiled with the `DINRAIL_USES_OPENCV` CMake option set to `ON`.
+ */
+class IMultipleImages
+{
+public:
+    /**
+     * @brief Virtual destructor.
+     */
+    virtual ~IMultipleImages();
+
+    /**
+     * @brief Get the names of all the images provided by the device.
+     * @param imageNames Output vector receiving the image names. Any previous content is
+     * replaced.
+     * @return The outcome of the operation.
+     */
+    virtual Status getImageNames(std::vector<std::string>& imageNames) = 0;
+
+    /**
+     * @brief Get the last set of synchronized images, together with their timestamp.
+     *
+     * After a successful call, `data.images` contains exactly one entry for each image name
+     * returned by getImageNames(), that can be accessed by name. The entries of `data.images`
+     * that do not correspond to any image of the device are removed.
+     *
+     * If an image of the set did not arrive on time, the call is still successful, but the
+     * `valid` field of its entry is set to false, and its content must not be used. The
+     * timestamp in `data.stamp` is the one of the valid images. Use
+     * MultipleImagesData::allImagesValid() to check if the whole set is valid.
+     *
+     * To avoid memory allocations, the same @p data object can be passed to successive calls:
+     * for each valid image, the existing `cv::Mat` of `data.images` is reused, and the pixels
+     * are copied in the memory that it already owns if its size and type already match the
+     * image ones, as done by `cv::Mat::copyTo`. Memory is allocated only for the entries that
+     * are missing, or that do not match the size and type of the image. The memory of the
+     * images that are not valid is left untouched, so that it can be reused when they become
+     * valid again. The `cv::Mat` objects in `data.images` must therefore own their memory: the
+     * implementation never modifies the pixels of images that it does not own, and it does not
+     * share its internal buffers with the caller.
+     *
+     * @param data Output object receiving the timestamp and the images.
+     * @return The outcome of the operation.
+     */
+    virtual Status getImages(MultipleImagesData& data) = 0;
+
+    /**
+     * @brief Get the intrinsic parameters of the camera that acquires a given image.
+     * @param imageName Name of the image.
+     * @param intrinsics Output variable receiving the intrinsic parameters.
+     * @return The outcome of the operation. `StatusCode::NotFound` if no image named
+     * @p imageName exists.
+     */
+    virtual Status
+    getImageIntrinsics(const std::string& imageName, CameraIntrinsics& intrinsics) = 0;
+
+    /**
+     * @brief Get the names of the frames of all the images.
+     *
+     * The frame of an image is the optical frame of the camera acquiring the image.
+     * This is the frame in which the extrinsics
+     * returned by getImagesExtrinsics() are expressed, and the one that is always known to
+     * getImagesExtrinsics() as reference frame, for which the extrinsics of the image is the
+     * identity transform.
+     *
+     * After a successful call, @p frameNames contains exactly one entry for each image name
+     * returned by getImageNames(), that can be accessed by name. The entries of @p frameNames
+     * that do not correspond to any image of the device are removed. The strings already present
+     * in @p frameNames are reused, so the same object can be passed to successive calls to avoid
+     * memory allocations if their capacity is enough.
+     *
+     * @param frameNames Output map receiving the frame name of each image, indexed by image
+     * name.
+     * @return The outcome of the operation.
+     */
+    virtual Status
+    getImagesFrameNames(std::unordered_map<std::string, std::string>& frameNames) = 0;
+
+    /**
+     * @brief Get the extrinsic parameters of all the images with respect to a given frame.
+     *
+     * The extrinsics of an image `I` are expressed as the homogeneous transform
+     * \f${}^{F}H_{I}\f$ that maps points expressed in the optical frame of the camera acquiring
+     * the image whose name is returned by getImagesFrameNames()) to points expressed in the frame
+     * `F` named @p referenceFrameName. The translation part is in metres.
+     *
+     * After a successful call, @p transforms contains exactly one entry for each image name
+     * returned by getImageNames(), that can be accessed by name. The entries of @p transforms
+     * that do not correspond to any image of the device are removed. As cv::Matx44d has a fixed
+     * size, no memory is allocated for the entries that are already present in @p transforms,
+     * so the same object can be passed to successive calls to avoid memory allocations.
+     *
+     * As the extrinsics can change over time (for example if the camera is mounted on a moving
+     * part of the robot), the call also returns their timestamp. Whenever possible, the stamp
+     * is the same as the one of the last set of images returned by getImages(), so that images
+     * and extrinsics can be matched.
+     *
+     * @param referenceFrameName Name of the frame with respect to which the extrinsics are
+     * obtained.
+     * @param transforms Output map receiving the homogeneous transform of each image, indexed by
+     * image name.
+     * @param stamp Optional output pointer receiving the timestamp of the extrinsics. Pass
+     * `nullptr` if the timestamp is not needed.
+     * @return The outcome of the operation. `StatusCode::NotFound` if no frame named
+     * @p referenceFrameName exists.
+     */
+    virtual Status getImagesExtrinsics(const std::string& referenceFrameName,
+                                       std::unordered_map<std::string, cv::Matx44d>& transforms,
+                                       Stamp* stamp = nullptr) = 0;
+};
+
+/**
+ * @brief Simulation interface used to provide synchronized images.
+ *
+ * This interface is intended for simulators driving a fake device that implements
+ * `IMultipleImages`.
+ */
+class IMultipleImagesSimulation
+{
+public:
+    /**
+     * @brief Virtual destructor.
+     */
+    virtual ~IMultipleImagesSimulation();
+
+    /**
+     * @brief Set the simulated synchronized images and their timestamp.
+     *
+     * @param data The timestamp and images to report.
+     * @return The outcome of the operation.
+     */
+    virtual Status setImages(const MultipleImagesData& data) = 0;
+
+    /**
+     * @brief Set the simulated intrinsic parameters of the camera that acquires a given image.
+     *
+     * @param imageName Name of the image.
+     * @param intrinsics The intrinsic parameters to report for the image.
+     * @return The outcome of the operation. `StatusCode::NotFound` if no image named
+     * @p imageName exists.
+     */
+    virtual Status
+    setImageIntrinsics(const std::string& imageName, const CameraIntrinsics& intrinsics) = 0;
+
+    /**
+     * @brief Set the simulated names of the frames of the images.
+     *
+     * After a successful call, `IMultipleImages::getImagesFrameNames()` reports @p frameNames.
+     *
+     * @param frameNames Frame name of each image, indexed by image name.
+     * @return The outcome of the operation. `StatusCode::NotFound` if @p frameNames contains an
+     * image name that does not exist.
+     */
+    virtual Status
+    setImagesFrameNames(const std::unordered_map<std::string, std::string>& frameNames) = 0;
+
+    /**
+     * @brief Set the simulated extrinsic parameters of the images with respect to a given frame.
+     *
+     * After a successful call, `IMultipleImages::getImagesExtrinsics()` reports @p transforms
+     * and @p stamp when called with @p referenceFrameName. The transforms and the stamp have the
+     * same meaning as the ones returned by `IMultipleImages::getImagesExtrinsics()`.
+     *
+     * @param referenceFrameName Name of the frame with respect to which the extrinsics are
+     * expressed.
+     * @param transforms Homogeneous transform of each image, indexed by image name.
+     * @param stamp The timestamp of the extrinsics. Use the stamp passed to setImages() to
+     * simulate extrinsics that are synchronized with the last images.
+     * @return The outcome of the operation. `StatusCode::NotFound` if @p transforms contains an
+     * image name that does not exist.
+     */
+    virtual Status
+    setImagesExtrinsics(const std::string& referenceFrameName,
+                        const std::unordered_map<std::string, cv::Matx44d>& transforms,
+                        const Stamp& stamp) = 0;
+};
+
+} // namespace dinrail
+
+#endif // DINRAIL_IMULTIPLEIMAGES_H

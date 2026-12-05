@@ -24,6 +24,40 @@ struct Stamp
 };
 
 /**
+ * @brief Convert the time of a stamp to seconds.
+ *
+ * This is useful to compare a Stamp with timestamps expressed as a double in seconds, such as the
+ * ones returned by the interfaces in `MultipleAnalogSensorsInterfaces.h`. The sequence number is
+ * ignored.
+ *
+ * \note A double has a 53-bit mantissa, hence the conversion may lose sub-microsecond precision
+ * for timestamps with a large value.
+ *
+ * @param stamp The stamp to convert.
+ * @return The time of the stamp, in seconds.
+ */
+inline double toSeconds(const Stamp& stamp)
+{
+    return std::chrono::duration<double>(stamp.time).count();
+}
+
+/**
+ * @brief Build a stamp from a time expressed in seconds.
+ *
+ * The time is rounded to the nearest nanosecond.
+ *
+ * @param seconds The time, in seconds, from the same arbitrary epoch of the stamp.
+ * @param sequenceNumber The sequence number of the stamp.
+ * @return The stamp.
+ */
+inline Stamp stampFromSeconds(double seconds, std::int32_t sequenceNumber = 0)
+{
+    return Stamp{std::chrono::round<std::chrono::nanoseconds>(
+                     std::chrono::duration<double>(seconds)),
+                 sequenceNumber};
+}
+
+/**
  * @brief Interface for devices that provide a timestamp for the last measurement.
  *
  * This interface is typically used for devices that provide some measurement or
