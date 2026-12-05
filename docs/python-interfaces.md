@@ -29,6 +29,6 @@ iface = device.view(my_plugin_bindings.IMyInterface)
 ~~~
 
 * `Device.view()` raises `TypeError` if the interface was never registered (module not imported), and returns `None` if the device does not implement it.
-* Input vectors are Python lists. Methods with output vectors (`VectorProxy<double>::Ref`) need a size function as second argument of `wrapMethod()`, e.g. `constantOutputSize(3)`.
+* Input vectors are Python lists (or any sequence of numbers). Output vectors (`VectorProxy<double>::Ref`) are returned as `numpy.ndarray` of `float64`, so NumPy must be installed at runtime. These methods need a size function as second argument of `wrapMethod()`, e.g. `constantOutputSize(3)`.
 * A returned interface keeps its `Device` alive, but it is invalidated by `Device.close()`.
 * The module must link `dinrail::dinrail` and be built with the same pybind11 ABI as the dinrail bindings.
