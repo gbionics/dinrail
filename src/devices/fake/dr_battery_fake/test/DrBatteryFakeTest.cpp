@@ -47,7 +47,6 @@ TEST_CASE("dr_battery_fake exposes battery interfaces", "[core][device][battery]
     dinrail::BatteryStatus status = dinrail::BatteryStatus::GeneralError;
     std::string info;
     std::array<dinrail::BatteryEvent, 2> events;
-    std::size_t eventCount = events.size();
 
     REQUIRE(battery->getBatteryVoltage(voltage).ok());
     REQUIRE(battery->getBatteryCurrent(current).ok());
@@ -55,7 +54,7 @@ TEST_CASE("dr_battery_fake exposes battery interfaces", "[core][device][battery]
     REQUIRE(battery->getBatteryStatus(status).ok());
     REQUIRE(battery->getBatteryTemperature(temperature).ok());
     REQUIRE(battery->getBatteryInfo(info).ok());
-    REQUIRE(battery->getBatteryLatestEvents(events, eventCount).ok());
+    REQUIRE(battery->getBatteryLatestEvents(events).ok());
 
     REQUIRE(voltage == 48.0);
     REQUIRE(current == 2.5);
@@ -63,7 +62,6 @@ TEST_CASE("dr_battery_fake exposes battery interfaces", "[core][device][battery]
     REQUIRE(status == dinrail::BatteryStatus::OkInUse);
     REQUIRE(temperature == 24.0);
     REQUIRE(info == "Test battery");
-    REQUIRE(eventCount == events.size());
     REQUIRE(events[0].timestamp == std::chrono::nanoseconds{3});
     REQUIRE(events[0].code == 0x3);
     REQUIRE(events[1].timestamp == std::chrono::nanoseconds{2});

@@ -53,6 +53,7 @@ private:
     BatteryStatus m_status{BatteryStatus::OkStandby};
     double m_temperature{25.0};
     std::string m_info{"Fake battery"};
+    std::vector<double> m_cellsVoltage;
     std::vector<BatteryEvent> m_events;
 };
 

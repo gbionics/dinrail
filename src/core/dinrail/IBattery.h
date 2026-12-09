@@ -106,15 +106,16 @@ public:
 
     /**
      * @brief Get the voltage (V) of individual battery cells.
-     * @param cellVoltages Output vector receiving the cell voltages.
+     * @param cellVoltages Output vector, resized to the number of cells, receiving the cell
+     * voltages.
      * @return The outcome of the operation.
      */
     virtual Status getBatteryCellsVoltage(VectorProxy<double>::Ref cellVoltages) = 0;
 
     /**
      * @brief Get the most recent events reported by the battery.
-     * @param events Caller-owned output vector; its size is the maximum number of events to
-     * retrieve.
+     * @param events Output vector, resized to the number of events retrieved. On input, its
+     * size is the maximum number of events to retrieve.
      * @return The outcome of the operation.
      */
     virtual Status getBatteryLatestEvents(VectorProxy<BatteryEvent>::Ref events) = 0;

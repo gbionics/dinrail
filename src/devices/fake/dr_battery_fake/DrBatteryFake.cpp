@@ -114,8 +114,7 @@ Status DrBatteryFake::getBatteryInfo(std::string& batteryInfo)
     return OkStatus();
 }
 
-Status
-DrBatteryFake::getBatteryCellsVoltage(VectorProxy<double>::Ref cellVoltages, std::size_t& cellCount)
+Status DrBatteryFake::getBatteryCellsVoltage(VectorProxy<double>::Ref cellVoltages)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_opened)
@@ -123,13 +122,16 @@ DrBatteryFake::getBatteryCellsVoltage(VectorProxy<double>::Ref cellVoltages, std
         return deviceNotOpenStatus();
     }
 
-    cellCount = std::min(static_cast<std::size_t>(cellVoltages.size()), m_cellsVoltage.size());
-    std::copy_n(m_cellsVoltage.begin(), cellCount, cellVoltages.begin());
+    const auto size = static_cast<VectorProxy<double>::index_type>(m_cellsVoltage.size());
+    if (cellVoltages.size() != size && !cellVoltages.resizeVector(size))
+    {
+        return Status{StatusCode::InvalidArgument};
+    }
+    std::copy(m_cellsVoltage.begin(), m_cellsVoltage.end(), cellVoltages.begin());
     return OkStatus();
 }
 
-Status DrBatteryFake::getBatteryLatestEvents(VectorProxy<BatteryEvent>::Ref events,
-                                             std::size_t& eventCount)
+Status DrBatteryFake::getBatteryLatestEvents(VectorProxy<BatteryEvent>::Ref events)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_opened)
@@ -137,8 +139,13 @@ Status DrBatteryFake::getBatteryLatestEvents(VectorProxy<BatteryEvent>::Ref even
         return deviceNotOpenStatus();
     }
 
-    eventCount = std::min(static_cast<std::size_t>(events.size()), m_events.size());
-    std::copy_n(m_events.begin(), eventCount, events.begin());
+    const auto count = std::min(static_cast<std::size_t>(events.size()), m_events.size());
+    if (events.size() != static_cast<VectorProxy<BatteryEvent>::index_type>(count)
+        && !events.resizeVector(static_cast<VectorProxy<BatteryEvent>::index_type>(count)))
+    {
+        return Status{StatusCode::InvalidArgument};
+    }
+    std::copy_n(m_events.begin(), count, events.begin());
     return OkStatus();
 }
 

@@ -94,4 +94,17 @@ InterfaceAdapter<dinrail::IBattery, yarp::dev::IBattery>::getBatteryInfo(std::st
 {
     return toDinrailStatus(source().getBatteryInfo(batteryInfo));
 }
+
+dinrail::Status InterfaceAdapter<dinrail::IBattery, yarp::dev::IBattery>::getBatteryCellsVoltage(
+    VectorProxy<double>::Ref /*cellVoltages*/)
+{
+    return Status{StatusCode::Unimplemented};
+}
+
+dinrail::Status InterfaceAdapter<dinrail::IBattery, yarp::dev::IBattery>::getBatteryLatestEvents(
+    VectorProxy<BatteryEvent>::Ref /*events*/)
+{
+    return Status{StatusCode::Unimplemented};
+}
+
 } // namespace dinrail

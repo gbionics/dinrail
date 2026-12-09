@@ -38,6 +38,8 @@ public:
     Status getBatteryStatus(BatteryStatus& status) override;
     Status getBatteryTemperature(double& temperature) override;
     Status getBatteryInfo(std::string& batteryInfo) override;
+    Status getBatteryCellsVoltage(VectorProxy<double>::Ref cellVoltages) override;
+    Status getBatteryLatestEvents(VectorProxy<BatteryEvent>::Ref events) override;
 };
 
 } // namespace dinrail
