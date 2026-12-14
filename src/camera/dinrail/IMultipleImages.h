@@ -90,26 +90,119 @@ inline bool hasImageFormat(const cv::Mat& image, ImageFormat format)
 }
 
 /**
- * @brief An image of a set of synchronized images, with its validity.
+ * @brief State of an image of a set of images.
+ */
+enum class ImageState
+{
+    /**
+     * The image is available and synchronized with the other valid images of the set, so its
+     * stamp is the same as the stamp of the set.
+     */
+    VALID,
+
+    /**
+     * The image is available, but it is not synchronized with the set (for example because it
+     * arrived late): its content can be used, but its stamp can be different from the one of
+     * the set.
+     */
+    NOT_SYNCHRONIZED,
+
+    /**
+     * The image did not arrive on time and it is not available: its content and its stamp are
+     * unspecified and must not be used.
+     */
+    MISSING,
+};
+
+/**
+ * @brief Status of an image of a set of images.
+ *
+ * It wraps an ImageState, and it can be used in a condition, that is true only if the state is
+ * ImageState::VALID, i.e. if the image is available and synchronized with the set:
+ *
+ * ~~~cpp
+ * if (sample.status)
+ * {
+ *     // sample.image is synchronized with the other valid images of the set
+ * }
+ * if (sample.status.state() == ImageState::NOT_SYNCHRONIZED)
+ * {
+ *     // sample.image can be used, but sample.stamp is different from the one of the set
+ * }
+ * ~~~
+ *
+ * The wrapper is needed because a scoped enumeration cannot be converted to `bool`, not even
+ * explicitly in a condition.
+ */
+class ImageStatus
+{
+public:
+    /**
+     * @brief Construct a status with state ImageState::MISSING.
+     */
+    constexpr ImageStatus() = default;
+
+    /**
+     * @brief Construct a status from its state.
+     */
+    constexpr ImageStatus(ImageState state)
+        : m_state(state)
+    {
+    }
+
+    /**
+     * @brief Get the state.
+     */
+    constexpr ImageState state() const
+    {
+        return m_state;
+    }
+
+    /**
+     * @brief Check if the image is available and synchronized with the set.
+     * @return true if the state is ImageState::VALID, false otherwise.
+     */
+    constexpr explicit operator bool() const
+    {
+        return m_state == ImageState::VALID;
+    }
+
+    friend constexpr bool operator==(ImageStatus, ImageStatus) = default;
+
+private:
+    ImageState m_state{ImageState::MISSING};
+};
+
+/**
+ * @brief An image of a set of images, with its status and its timestamp.
  */
 struct ImageSample
 {
     /**
      * @brief The image.
      *
-     * Its content can be used only if @ref valid is true. If @ref valid is false, the content
-     * is unspecified (for example, it can be empty or contain an older image), but the memory
-     * of the `cv::Mat` is kept to be reused by the following calls.
+     * Its content can be used only if the status is not ImageState::MISSING. Otherwise, the
+     * content is unspecified (for example, it can be empty or contain an older image), but the
+     * memory of the `cv::Mat` is kept to be reused by the following calls.
      */
     cv::Mat image;
 
     /**
-     * @brief Whether the image is valid.
+     * @brief Status of the image.
      *
-     * An image is not valid if it did not arrive on time, and for this reason it cannot be
-     * considered synchronized with the other images of the set.
+     * An image that did not arrive on time cannot be considered synchronized with the other
+     * images of the set.
      */
-    bool valid{false};
+    ImageStatus status;
+
+    /**
+     * @brief Timestamp of this image.
+     *
+     * If the status is ImageState::VALID, it is by construction the same as
+     * MultipleImagesData::stamp. If the status is ImageState::NOT_SYNCHRONIZED, it can be
+     * different. It is unspecified if the status is ImageState::MISSING.
+     */
+    Stamp stamp;
 };
 
 /**
@@ -120,9 +213,10 @@ struct MultipleImagesData
     /**
      * @brief Timestamp shared by all the valid images.
      *
-     * The valid images are considered synchronized, i.e. acquired at the same time, and for
-     * this reason they share one timestamp. Use toSeconds() to convert it to a timestamp in
-     * seconds, for example to compare it with the one of other sensors.
+     * The valid images (see ImageState::VALID) are considered synchronized, i.e. acquired at the
+     * same time, and for this reason they share this timestamp, that is also the `stamp` of
+     * each one of them. Use toSeconds() to convert it to a timestamp in seconds, for example to
+     * compare it with the one of other sensors.
      */
     Stamp stamp;
 
@@ -138,7 +232,7 @@ struct MultipleImagesData
     bool allImagesValid() const
     {
         return std::all_of(images.begin(), images.end(), [](const auto& entry) {
-            return entry.second.valid;
+            return static_cast<bool>(entry.second.status);
         });
     }
 };
@@ -243,19 +337,22 @@ public:
      * that do not correspond to any image of the device are removed.
      *
      * If an image of the set did not arrive on time, the call is still successful, but the
-     * `valid` field of its entry is set to false, and its content must not be used. The
-     * timestamp in `data.stamp` is the one of the valid images. Use
+     * `status` of its entry is not ImageState::VALID: it is ImageState::MISSING if the image is
+     * not available, and its content must not be used, or ImageState::NOT_SYNCHRONIZED if the
+     * image is available but it is not synchronized with the set, and its `stamp` can be
+     * different from `data.stamp`. The timestamp in `data.stamp` is the one of the valid
+     * images, that is also the `stamp` of each one of them. Use
      * MultipleImagesData::allImagesValid() to check if the whole set is valid.
      *
      * To avoid memory allocations, the same @p data object can be passed to successive calls:
-     * for each valid image, the existing `cv::Mat` of `data.images` is reused, and the pixels
-     * are copied in the memory that it already owns if its size and type already match the
-     * image ones, as done by `cv::Mat::copyTo`. Memory is allocated only for the entries that
-     * are missing, or that do not match the size and type of the image. The memory of the
-     * images that are not valid is left untouched, so that it can be reused when they become
-     * valid again. The `cv::Mat` objects in `data.images` must therefore own their memory: the
-     * implementation never modifies the pixels of images that it does not own, and it does not
-     * share its internal buffers with the caller.
+     * for each available image, the existing `cv::Mat` of `data.images` is reused, and the
+     * pixels are copied in the memory that it already owns if its size and type already match
+     * the image ones, as done by `cv::Mat::copyTo`. Memory is allocated only for the entries
+     * that are missing, or that do not match the size and type of the image. The memory of the
+     * images that are not available is left untouched, so that it can be reused when they
+     * become available again. The `cv::Mat` objects in `data.images` must therefore own their
+     * memory: the implementation never modifies the pixels of images that it does not own, and
+     * it does not share its internal buffers with the caller.
      *
      * @param data Output object receiving the timestamp and the images.
      * @return The outcome of the operation.
