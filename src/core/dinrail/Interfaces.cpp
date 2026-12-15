@@ -16,6 +16,7 @@
 #include <dinrail/IPreciselyTimed.h>
 #include <dinrail/IProfilometer2D.h>
 #include <dinrail/IProfilometer2DControl.h>
+#include <dinrail/ISignalProducers.h>
 #include <dinrail/MultipleAnalogSensorsInterfaces.h>
 
 namespace dinrail
@@ -62,6 +63,10 @@ IJoypadControl::~IJoypadControl() = default;
 IPreciselyTimed::~IPreciselyTimed() = default;
 
 IPreciselyTimedSimulation::~IPreciselyTimedSimulation() = default;
+
+ISignalProducers::~ISignalProducers() = default;
+
+ISignalProducersSimulation::~ISignalProducersSimulation() = default;
 
 IThreeAxisGyroscopes::~IThreeAxisGyroscopes() = default;
 IThreeAxisGyroscopesSimulation::~IThreeAxisGyroscopesSimulation() = default;

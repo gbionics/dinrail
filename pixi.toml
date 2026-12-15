@@ -21,6 +21,7 @@ extra-args = [
     "Ninja",
     "-DCMAKE_BUILD_TYPE=Release",
     "-DDINRAIL_USES_YARP:BOOL=ON",
+    "-DDINRAIL_USES_OPENCV:BOOL=ON",
     "-DBUILD_TESTING:BOOL=OFF",
     "-DCMAKE_CXX_SCAN_FOR_MODULES:BOOL=OFF",
 ]
@@ -48,6 +49,7 @@ libsharedlibpp = "*"
 cli11 = "*"
 spdlog = "*"
 libyarp = "*"
+libopencv = "*"
 
 [activation.env]
 CMAKE_C_COMPILER_LAUNCHER = "ccache"
@@ -68,6 +70,7 @@ configure = { cmd = [
     "-DCMAKE_INSTALL_PREFIX=$CMAKE_INSTALL_PREFIX",
     "-DDINRAIL_BUILD_EXAMPLES:BOOL=OFF",
     "-DDINRAIL_USES_YARP:BOOL=ON",
+    "-DDINRAIL_USES_OPENCV:BOOL=ON",
     "-DDINRAIL_USES_BipedalLocomotionFramework:BOOL=ON",
     "-DDINRAIL_COMPILE_PYTHON_BINDINGS:BOOL=ON",
     # Install the Python package in the site-packages of the pixi environment
@@ -119,6 +122,7 @@ spdlog = "*"
 
 # Optional deps
 libyarp = "*"
+libopencv = "*"
 
 # Python bindings deps
 pybind11 = "*"
