@@ -1,0 +1,129 @@
+// SPDX-FileCopyrightText: Generative Bionics S.R.L.
+// SPDX-License-Identifier: BSD-3-Clause
+
+#ifndef DINRAIL_LIVEKIT_TRANSPORT_H
+#define DINRAIL_LIVEKIT_TRANSPORT_H
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace dinrail::livekit_transport
+{
+
+/**
+ * @brief Metadata attached to each published video frame.
+ *
+ * It lets the receiver match a frame with the stamp message that describes it, as the timestamp
+ * of a received WebRTC frame is not guaranteed to match the one of the publisher.
+ */
+struct FrameMetadata
+{
+    std::uint32_t frameId{0};
+    std::uint64_t userTimestampUs{0};
+};
+
+/**
+ * @brief Video track published by this participant. Destroying it unpublishes the track.
+ */
+class IVideoTrackPublisher
+{
+public:
+    virtual ~IVideoTrackPublisher();
+
+    /**
+     * @brief Publish an RGBA frame, that must have the size used to publish the track.
+     */
+    virtual bool
+    pushFrame(const std::uint8_t* rgba, int width, int height, const FrameMetadata& metadata) = 0;
+};
+
+/**
+ * @brief Data track published by this participant. Destroying it unpublishes the track.
+ */
+class IDataTrackPublisher
+{
+public:
+    virtual ~IDataTrackPublisher();
+
+    virtual bool push(std::vector<std::uint8_t>&& payload, std::uint64_t userTimestampUs) = 0;
+};
+
+using VideoFrameHandler = std::function<void(const std::uint8_t* rgba,
+                                             int width,
+                                             int height,
+                                             const std::optional<FrameMetadata>& metadata)>;
+using DataFrameHandler = std::function<void(const std::vector<std::uint8_t>& payload,
+                                            std::optional<std::uint64_t> userTimestampUs)>;
+
+/**
+ * @brief Handler of an RPC request. It receives the identity of the caller and the request
+ * payload, and returns the response payload. An exception results in an RPC error.
+ */
+using RpcHandler
+    = std::function<std::string(const std::string& callerIdentity, const std::string& payload)>;
+
+/**
+ * @brief Notifications from the room. They can be called from any thread.
+ */
+struct RoomEvents
+{
+    std::function<void(const std::string& identity)> participantConnected;
+    std::function<void(const std::string& identity)> participantDisconnected;
+    std::function<void()> reconnected;
+    std::function<void()> disconnected;
+};
+
+/**
+ * @brief Minimal view of a LiveKit room used by the multiple images devices.
+ *
+ * Keeping this interface small allows to test the devices without a LiveKit server.
+ */
+class IRoom
+{
+public:
+    virtual ~IRoom();
+
+    virtual bool connect(const std::string& url, const std::string& token, RoomEvents events) = 0;
+    virtual void disconnect() = 0;
+
+    virtual std::string roomName() const = 0;
+    virtual std::string localIdentity() const = 0;
+
+    // Publishing side
+    virtual std::unique_ptr<IVideoTrackPublisher>
+    publishVideoTrack(const std::string& name, int width, int height, double maxFramerate) = 0;
+    virtual std::unique_ptr<IDataTrackPublisher> publishDataTrack(const std::string& name) = 0;
+    virtual void registerRpcHandler(const std::string& method, RpcHandler handler) = 0;
+
+    // Subscribing side. A room does not subscribe to any track, except for the ones that it asks
+    // for here, so that no bandwidth is used for the tracks of the other participants.
+    virtual bool performRpc(const std::string& destinationIdentity,
+                            const std::string& method,
+                            const std::string& payload,
+                            std::chrono::milliseconds timeout,
+                            std::string& response) = 0;
+    virtual void subscribeVideo(const std::string& publisherIdentity,
+                                const std::string& trackName,
+                                VideoFrameHandler handler) = 0;
+    virtual void subscribeData(const std::string& publisherIdentity,
+                               const std::string& trackName,
+                               DataFrameHandler handler) = 0;
+    virtual void unsubscribeAll() = 0;
+};
+
+using RoomFactory = std::function<std::unique_ptr<IRoom>()>;
+
+/**
+ * @brief Create a room backed by the LiveKit C++ SDK.
+ */
+std::unique_ptr<IRoom> createSdkRoom();
+
+} // namespace dinrail::livekit_transport
+
+#endif // DINRAIL_LIVEKIT_TRANSPORT_H

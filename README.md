@@ -109,6 +109,7 @@ These `dinrail` devices are part of the `dinrail-devices` package.
 * [dr_battery_fake README](src/devices/fake/dr_battery_fake/README.md) — parameters accepted by the `dr_battery_fake` plugin
 * [dr_controlboard_fake README](src/devices/fake/dr_controlboard_fake/README.md) — parameters accepted by the `dr_controlboard_fake` plugin
 * [dr_multiplenalogsensors_fake README](src/devices/fake/dr_multiplenalogsensors_fake/README.md) — parameters accepted by the `dr_multiplenalogsensors_fake` plugin
+* [dr_camera_fake README](src/camera-devices/fake/dr_camera_fake/README.md) — parameters accepted by the `dr_camera_fake` plugin (built with `DINRAIL_USES_OPENCV`)
 
 ### YARP network devices
 
@@ -118,6 +119,7 @@ Furthermore, in `dinrail-yarp-devices` the following YARP-only devices are avail
 
 * [dr_controlboard_nwc_yarp README](src/yarp-devices/dr_controlboard_nwc_yarp/README.md) — parameters for connecting to a remote control board over the YARP network
 * [dr_controlboard_nws_yarp README](src/yarp-devices/dr_controlboard_nws_yarp/README.md) — parameters for exposing an attached control board over the YARP network
+* [dr_multipleimages_nws_livekit and dr_multipleimages_nwc_livekit README](src/yarp-devices/multipleimages_livekit_shared/README.md) — parameters for streaming the images of a camera over LiveKit (WebRTC), built with `DINRAIL_USES_LIVEKIT`
 
 ## Versioning policy
 

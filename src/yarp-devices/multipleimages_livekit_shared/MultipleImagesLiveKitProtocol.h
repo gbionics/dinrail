@@ -1,0 +1,148 @@
+// SPDX-FileCopyrightText: Generative Bionics S.R.L.
+// SPDX-License-Identifier: BSD-3-Clause
+
+#ifndef DINRAIL_MULTIPLEIMAGES_LIVEKIT_PROTOCOL_H
+#define DINRAIL_MULTIPLEIMAGES_LIVEKIT_PROTOCOL_H
+
+#include <dinrail/IMultipleImages.h>
+#include <dinrail/IPreciselyTimed.h>
+#include <dinrail/Status.h>
+
+#include <opencv2/core/mat.hpp>
+
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+/**
+ * Wire protocol between `dr_multipleimages_nws_livekit` and `dr_multipleimages_nwc_livekit`.
+ *
+ * - Each client sends a `configure` RPC to the server with the images, size and rate it wants.
+ * - The server publishes, only for that client: a video track for each BGR8/BGRA8 image, a data
+ *   track with raw 16-bit frames for each DEPTH16 image, and a data track with the stamps.
+ * - The calibration (intrinsics, frame names, extrinsics) is requested through RPC.
+ *
+ * Requests and replies are UTF-8 JSON strings. The tracks are named after the identity of the
+ * client, so that the tracks of different clients never collide.
+ */
+namespace dinrail::multipleimages_livekit
+{
+
+inline constexpr int kProtocolVersion = 1;
+
+inline constexpr const char* kConfigureMethod = "dinrail.multipleimages.configure";
+inline constexpr const char* kGetIntrinsicsMethod = "dinrail.multipleimages.get_intrinsics";
+inline constexpr const char* kGetFrameNamesMethod = "dinrail.multipleimages.get_frame_names";
+inline constexpr const char* kGetExtrinsicsMethod = "dinrail.multipleimages.get_extrinsics";
+
+/** Name of the video track of an image sent to a client. */
+std::string videoTrackName(const std::string& clientIdentity, const std::string& imageName);
+/** Name of the data track with the raw 16-bit frames of a depth image sent to a client. */
+std::string depthTrackName(const std::string& clientIdentity, const std::string& imageName);
+/** Name of the data track with the stamp messages sent to a client. */
+std::string stampTrackName(const std::string& clientIdentity);
+
+/** Image requested by a client. A width or height of 0 means the native one. */
+struct ImageRequest
+{
+    std::string name;
+    int width{0};
+    int height{0};
+    double fps{0.0};
+};
+
+struct ConfigureRequest
+{
+    std::vector<ImageRequest> images;
+};
+
+/** How an image is sent: DEPTH16 images use a data track, the other ones a video track. */
+inline bool usesDataTrack(ImageFormat format)
+{
+    return format == ImageFormat::DEPTH16;
+}
+
+/** Image streamed to a client, with the size that the client will receive. */
+struct ImageStream
+{
+    std::string name;
+    ImageFormat format{ImageFormat::BGR8};
+    int width{0};
+    int height{0};
+    std::string track;
+};
+
+struct ConfigureReply
+{
+    StatusCode status{StatusCode::Ok};
+    std::string message;
+    std::vector<ImageStream> images;
+    std::string stampTrack;
+};
+
+/** Images sent in the same publishing cycle of a client, as described by the stamp track. */
+struct StampMessage
+{
+    struct Image
+    {
+        std::string name;
+        std::uint32_t frameId{0};
+        Stamp stamp;
+    };
+
+    Stamp setStamp;
+    std::vector<Image> images;
+};
+
+struct IntrinsicsReply
+{
+    StatusCode status{StatusCode::Ok};
+    CameraIntrinsics intrinsics;
+};
+
+struct FrameNamesReply
+{
+    StatusCode status{StatusCode::Ok};
+    std::unordered_map<std::string, std::string> frameNames;
+};
+
+struct ExtrinsicsReply
+{
+    StatusCode status{StatusCode::Ok};
+    ImagesExtrinsics extrinsics;
+};
+
+std::string encode(const ConfigureRequest& request);
+bool decode(const std::string& payload, ConfigureRequest& request);
+std::string encode(const ConfigureReply& reply);
+bool decode(const std::string& payload, ConfigureReply& reply);
+std::string encode(const StampMessage& message);
+bool decode(const std::string& payload, StampMessage& message);
+
+std::string encodeIntrinsicsRequest(const std::string& imageName);
+bool decodeIntrinsicsRequest(const std::string& payload, std::string& imageName);
+std::string encode(const IntrinsicsReply& reply);
+bool decode(const std::string& payload, IntrinsicsReply& reply);
+
+std::string encode(const FrameNamesReply& reply);
+bool decode(const std::string& payload, FrameNamesReply& reply);
+
+std::string encodeExtrinsicsRequest(const std::string& referenceFrameName);
+bool decodeExtrinsicsRequest(const std::string& payload, std::string& referenceFrameName);
+std::string encode(const ExtrinsicsReply& reply);
+bool decode(const std::string& payload, ExtrinsicsReply& reply);
+
+/**
+ * Binary payload of a data track frame with a DEPTH16 image: a little-endian header with
+ * `frame_id`, `width` and `height` (three 32-bit unsigned integers) followed by the pixels, as
+ * little-endian 16-bit unsigned integers in row-major order.
+ */
+std::vector<std::uint8_t> encodeDepthFrame(std::uint32_t frameId, const cv::Mat& depth);
+bool decodeDepthFrame(const std::vector<std::uint8_t>& payload,
+                      std::uint32_t& frameId,
+                      cv::Mat& depth);
+
+} // namespace dinrail::multipleimages_livekit
+
+#endif // DINRAIL_MULTIPLEIMAGES_LIVEKIT_PROTOCOL_H

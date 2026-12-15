@@ -1,0 +1,813 @@
+// SPDX-FileCopyrightText: Generative Bionics S.R.L.
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include "DinRailMultipleImagesNWCLiveKit.h"
+#include "DinRailMultipleImagesNWSLiveKit.h"
+#include "DrCameraFakeYarp.h"
+#include "ImageStreamTransform.h"
+#include "MockLiveKit.h"
+#include "MultipleImagesLiveKitProtocol.h"
+
+#include <yarp/dev/Drivers.h>
+#include <yarp/dev/PolyDriver.h>
+#include <yarp/dev/WrapperSingle.h>
+#include <yarp/os/Network.h>
+#include <yarp/os/Property.h>
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <opencv2/core.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <memory>
+#include <set>
+#include <thread>
+
+using namespace std::chrono_literals;
+using dinrail::multipleimages_livekit::ImageStreamTransform;
+
+namespace
+{
+
+constexpr int kWidth = 64;
+constexpr int kHeight = 48;
+
+// The YARP wrapper of dr_camera_fake, registered with another name to be opened in the tests
+class TestCameraYarp : public DrCameraFakeYarp
+{
+public:
+    bool open(yarp::os::Searchable& config) override
+    {
+        yarp::os::Property property;
+        property.fromString(config.toString());
+        property.put("device", "dr_camera_fake");
+        return DrCameraFakeYarp::open(property);
+    }
+};
+
+// A dr_camera_fake with an rgb and a depth image, whose images and calibration are set through
+// its simulation interface.
+class SimulatedCamera
+{
+public:
+    SimulatedCamera(int width, int height)
+        : m_width(width)
+        , m_height(height)
+    {
+        static const bool registered = [] {
+            yarp::dev::Drivers::factory().add(
+                new yarp::dev::DriverCreatorOf<TestCameraYarp>("test_dr_camera_fake", "", ""));
+            return true;
+        }();
+        (void)registered;
+
+        yarp::os::Property config;
+        config.fromString("(images (rgb (format bgr8)) (depth (format depth16)))");
+        config.put("device", "test_dr_camera_fake");
+        config.put("width", width);
+        config.put("height", height);
+        REQUIRE(m_driver.open(config));
+        TestCameraYarp* wrapper = nullptr;
+        REQUIRE(m_driver.view(wrapper));
+        REQUIRE(wrapper->device().view(m_simulation));
+        REQUIRE(m_simulation != nullptr);
+
+        dinrail::CameraIntrinsics intrinsics;
+        intrinsics.cameraMatrix = cv::Matx33d(50, 0, 32, 0, 60, 24, 0, 0, 1);
+        intrinsics.distortionModel = "plumb_bob";
+        intrinsics.distortionCoefficients = std::vector<double>{0.1, 0.01, 0.0, 0.0, 0.0};
+        REQUIRE(m_simulation->setImageIntrinsics("rgb", intrinsics).ok());
+        REQUIRE(m_simulation->setImageIntrinsics("depth", intrinsics).ok());
+        REQUIRE(
+            m_simulation->setImagesFrameNames({{"rgb", "rgb_optical"}, {"depth", "depth_optical"}})
+                .ok());
+        dinrail::ImagesExtrinsics extrinsics;
+        extrinsics.stamp = {5ns, 7};
+        extrinsics.transforms["rgb"] = cv::Matx44d::eye();
+        extrinsics.transforms["rgb"](0, 3) = 0.1;
+        extrinsics.transforms["depth"] = cv::Matx44d::eye();
+        REQUIRE(m_simulation->setImagesExtrinsics("base", extrinsics).ok());
+
+        acquire(1000ns, 0);
+    }
+
+    // Set the next images, with a color that depends on the sequence number
+    void acquire(std::chrono::nanoseconds time,
+                 int sequence,
+                 dinrail::ImageState depthState = dinrail::ImageState::VALID)
+    {
+        dinrail::MultipleImagesData data;
+        data.stamp = {time, sequence};
+
+        dinrail::ImageSample& rgb = data.images["rgb"];
+        rgb.image = cv::Mat(m_height, m_width, CV_8UC3, cv::Scalar((10 + sequence) % 200, 20, 30));
+        rgb.status = dinrail::ImageState::VALID;
+        rgb.stamp = data.stamp;
+
+        dinrail::ImageSample& depth = data.images["depth"];
+        depth.status = depthState;
+        depth.stamp = data.stamp;
+        if (depthState != dinrail::ImageState::MISSING)
+        {
+            depth.image = cv::Mat(m_height, m_width, CV_16UC1);
+            for (int row = 0; row < m_height; ++row)
+            {
+                for (int col = 0; col < m_width; ++col)
+                {
+                    // Some pixels have no measurement.
+                    depth.image.at<std::uint16_t>(row, col)
+                        = col % 5 == 0 ? 0 : static_cast<std::uint16_t>(1000 + col + 100 * row);
+                }
+            }
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_depth = depth.image.clone();
+        }
+        REQUIRE(m_simulation->setImages(data).ok());
+    }
+
+    cv::Mat depthImage()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_depth.clone();
+    }
+
+    yarp::dev::PolyDriver& driver()
+    {
+        return m_driver;
+    }
+
+private:
+    int m_width;
+    int m_height;
+    yarp::dev::PolyDriver m_driver;
+    dinrail::IMultipleImagesSimulation* m_simulation{nullptr};
+    std::mutex m_mutex;
+    cv::Mat m_depth;
+};
+
+// A server with a camera, and the possibility to open clients in the same mock LiveKit room.
+class Setup
+{
+public:
+    explicit Setup(const std::string& serverParameters = "")
+        : m_serverParameters(serverParameters)
+    {
+        m_server.setClock([this] { return m_now; });
+        m_server.setRoomFactory([this] { return std::make_unique<mock::MockRoom>(hub, "robot"); });
+        REQUIRE(openServer());
+    }
+
+    bool openServer()
+    {
+        yarp::os::Property config;
+        config.fromString(m_serverParameters);
+        config.put("url", "ws://mock");
+        config.put("token", "mock_token");
+        config.put("room_name", "test_room");
+        config.put("period", 0.033);
+        if (!m_server.open(config) || !m_server.attach(&m_camera.driver()))
+        {
+            return false;
+        }
+        // The cycles are triggered by the tests, not by the thread.
+        m_server.stop();
+        return true;
+    }
+
+    // Open a client, with the given images in the yarp bottle syntax.
+    std::unique_ptr<DinRailMultipleImagesNWCLiveKit>
+    openClient(const std::string& identity, const std::string& images)
+    {
+        auto client = std::make_unique<DinRailMultipleImagesNWCLiveKit>();
+        client->setRoomFactory(
+            [this, identity] { return std::make_unique<mock::MockRoom>(hub, identity); });
+        yarp::os::Property config;
+        config.fromString(images);
+        config.put("url", "ws://mock");
+        config.put("token", "mock_token");
+        config.put("room_name", "test_room");
+        config.put("server_identity", "robot");
+        if (!client->open(config))
+        {
+            return nullptr;
+        }
+        settle();
+        return client;
+    }
+
+    // Wait for the server to finish publishing or removing the tracks of the clients.
+    void settle()
+    {
+        m_server.waitForPendingJobs();
+    }
+
+    // Acquire new images after some time, and give the server the possibility to send them.
+    void step(std::chrono::milliseconds elapsed,
+              dinrail::ImageState depthState = dinrail::ImageState::VALID)
+    {
+        m_now += elapsed;
+        m_cameraTime += elapsed;
+        m_camera.acquire(m_cameraTime, ++m_sequence, depthState);
+        m_server.run();
+    }
+
+    int sequence() const
+    {
+        return m_sequence;
+    }
+
+    std::chrono::nanoseconds cameraTime() const
+    {
+        return m_cameraTime;
+    }
+
+    SimulatedCamera& camera()
+    {
+        return m_camera;
+    }
+
+    DinRailMultipleImagesNWSLiveKit& server()
+    {
+        return m_server;
+    }
+
+    mock::MockHub hub;
+
+private:
+    std::string m_serverParameters;
+    yarp::os::Network m_network;
+    SimulatedCamera m_camera{kWidth, kHeight};
+    DinRailMultipleImagesNWSLiveKit m_server;
+    std::chrono::steady_clock::time_point m_now{std::chrono::steady_clock::time_point{} + 1s};
+    std::chrono::nanoseconds m_cameraTime{1000ns};
+    int m_sequence{0};
+};
+
+template <class Predicate> bool waitFor(Predicate&& predicate)
+{
+    for (int i = 0; i < 500; ++i)
+    {
+        if (predicate())
+        {
+            return true;
+        }
+        std::this_thread::sleep_for(20ms);
+    }
+    return false;
+}
+
+bool sameImage(const cv::Mat& a, const cv::Mat& b)
+{
+    return a.size() == b.size() && a.type() == b.type()
+           && cv::countNonZero(a.reshape(1) != b.reshape(1)) == 0;
+}
+
+constexpr const char* kTwoImages = "(images (rgb (width 32) (height 24) (fps 10)) (depth (fps 5)))";
+
+} // namespace
+
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::LocalServer", "[.livekit_server]")
+{
+    // Manual test with the real LiveKit SDK. Start `livekit-server --dev` and set:
+    // LIVEKIT_URL, LIVEKIT_SERVER_TOKEN (identity LIVEKIT_SERVER_IDENTITY) and
+    // LIVEKIT_CLIENT_TOKEN (another identity), all for the same room.
+    const auto env = [](const char* name) {
+        const char* value = std::getenv(name);
+        return value != nullptr ? std::string(value) : std::string();
+    };
+    const std::string url = env("LIVEKIT_URL");
+    const std::string serverToken = env("LIVEKIT_SERVER_TOKEN");
+    const std::string clientToken = env("LIVEKIT_CLIENT_TOKEN");
+    const std::string serverIdentity = env("LIVEKIT_SERVER_IDENTITY");
+    REQUIRE_FALSE(url.empty());
+    REQUIRE_FALSE(serverToken.empty());
+    REQUIRE_FALSE(clientToken.empty());
+    REQUIRE_FALSE(serverIdentity.empty());
+
+    yarp::os::Network network;
+    SimulatedCamera camera(640, 480);
+
+    std::atomic<bool> running{true};
+    std::thread producer([&] {
+        const auto start = std::chrono::steady_clock::now();
+        for (int sequence = 1; running; ++sequence)
+        {
+            camera.acquire(std::chrono::steady_clock::now() - start, sequence);
+            std::this_thread::sleep_for(20ms);
+        }
+    });
+    // Also stops the thread when a REQUIRE fails.
+    struct Joiner
+    {
+        std::atomic<bool>& running;
+        std::thread& thread;
+        ~Joiner()
+        {
+            running = false;
+            thread.join();
+        }
+    } joiner{running, producer};
+
+    DinRailMultipleImagesNWSLiveKit server;
+    yarp::os::Property serverConfig;
+    serverConfig.put("url", url);
+    serverConfig.put("token", serverToken);
+    serverConfig.put("period", 0.05);
+    REQUIRE(server.open(serverConfig));
+    REQUIRE(server.attach(&camera.driver()));
+
+    DinRailMultipleImagesNWCLiveKit client;
+    yarp::os::Property clientConfig;
+    clientConfig.fromString("(images (rgb (width 320) (height 240) (fps 10)) (depth (fps 5)))");
+    clientConfig.put("url", url);
+    clientConfig.put("token", clientToken);
+    clientConfig.put("server_identity", serverIdentity);
+    REQUIRE(client.open(clientConfig));
+
+    dinrail::MultipleImagesData data;
+    const auto allReceived = [&] {
+        return client.getImages(data).ok()
+               && std::none_of(data.images.begin(), data.images.end(), [](const auto& entry) {
+                      return entry.second.status.state() == dinrail::ImageState::MISSING;
+                  });
+    };
+    REQUIRE(waitFor(allReceived));
+
+    // The video codec is lossy, so the colors are only approximately the same.
+    const dinrail::ImageSample& rgb = data.images.at("rgb");
+    REQUIRE(dinrail::hasImageFormat(rgb.image, dinrail::ImageFormat::BGR8));
+    CHECK(rgb.image.size() == cv::Size(320, 240));
+    const cv::Vec3b pixel = rgb.image.at<cv::Vec3b>(120, 160);
+    CHECK(std::abs(pixel[1] - 20) < 15);
+    CHECK(std::abs(pixel[2] - 30) < 15);
+
+    // Depth is lossless.
+    const dinrail::ImageSample& depth = data.images.at("depth");
+    CHECK(sameImage(depth.image, camera.depthImage()));
+
+    // The stamps advance with the new images.
+    std::set<int> sequences;
+    REQUIRE(waitFor([&] {
+        if (client.getImages(data).ok())
+        {
+            sequences.insert(data.stamp.sequenceNumber);
+        }
+        return sequences.size() >= 5;
+    }));
+
+    dinrail::CameraIntrinsics intrinsics;
+    REQUIRE(client.getImageIntrinsics("rgb", intrinsics).ok());
+    CHECK(intrinsics.cameraMatrix(0, 0) == Catch::Approx(25.0));
+
+    client.close();
+    server.close();
+}
+
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::ImageStreamTransform", "[yarp::dev]")
+{
+    SECTION("Native size")
+    {
+        const auto transform = ImageStreamTransform::compute({64, 48}, 0, 0);
+        REQUIRE(transform);
+        CHECK(transform->size() == cv::Size(64, 48));
+        CHECK(transform->crop() == cv::Rect(0, 0, 64, 48));
+    }
+
+    SECTION("Same aspect ratio is only scaled")
+    {
+        const auto transform = ImageStreamTransform::compute({64, 48}, 32, 24);
+        REQUIRE(transform);
+        CHECK(transform->crop() == cv::Rect(0, 0, 64, 48));
+        CHECK(transform->size() == cv::Size(32, 24));
+    }
+
+    SECTION("Wider image is cropped symmetrically")
+    {
+        const auto transform = ImageStreamTransform::compute({64, 48}, 16, 16);
+        REQUIRE(transform);
+        CHECK(transform->crop() == cv::Rect(8, 0, 48, 48));
+    }
+
+    SECTION("Taller image is cropped symmetrically")
+    {
+        const auto transform = ImageStreamTransform::compute({64, 48}, 64, 24);
+        REQUIRE(transform);
+        CHECK(transform->crop() == cv::Rect(0, 12, 64, 24));
+    }
+
+    SECTION("Invalid requests")
+    {
+        CHECK_FALSE(ImageStreamTransform::compute({64, 48}, 128, 96));
+        CHECK_FALSE(ImageStreamTransform::compute({64, 48}, 65, 10));
+        CHECK_FALSE(ImageStreamTransform::compute({64, 48}, 32, 0));
+        CHECK_FALSE(ImageStreamTransform::compute({64, 48}, -32, -24));
+    }
+
+    SECTION("Intrinsics follow the crop and the scaling")
+    {
+        const auto transform = ImageStreamTransform::compute({64, 48}, 16, 16);
+        REQUIRE(transform);
+        dinrail::CameraIntrinsics native;
+        native.cameraMatrix = cv::Matx33d(50, 0, 32, 0, 60, 24, 0, 0, 1);
+        native.distortionModel = "plumb_bob";
+        native.distortionCoefficients = std::vector<double>{0.1};
+
+        const dinrail::CameraIntrinsics scaled = transform->transformIntrinsics(native);
+        const double scale = 16.0 / 48.0;
+        CHECK(scaled.cameraMatrix(0, 0) == Catch::Approx(50 * scale));
+        CHECK(scaled.cameraMatrix(1, 1) == Catch::Approx(60 * scale));
+        CHECK(scaled.cameraMatrix(0, 2) == Catch::Approx((32 + 0.5 - 8) * scale - 0.5));
+        CHECK(scaled.cameraMatrix(1, 2) == Catch::Approx((24 + 0.5) * scale - 0.5));
+        CHECK(scaled.distortionModel == native.distortionModel);
+        CHECK(scaled.distortionCoefficients == native.distortionCoefficients);
+    }
+
+    SECTION("Depth is resized without creating new values")
+    {
+        const auto transform = ImageStreamTransform::compute({4, 4}, 2, 2);
+        REQUIRE(transform);
+        cv::Mat depth(4, 4, CV_16UC1, cv::Scalar(0));
+        depth.at<std::uint16_t>(0, 0) = 3000;
+        depth.at<std::uint16_t>(1, 1) = 1000;
+        cv::Mat resized;
+        REQUIRE(transform->apply(depth, resized, true));
+        REQUIRE(resized.size() == cv::Size(2, 2));
+        for (int i = 0; i < 4; ++i)
+        {
+            const std::uint16_t value = resized.at<std::uint16_t>(i / 2, i % 2);
+            CHECK((value == 0 || value == 3000 || value == 1000));
+        }
+        CHECK_FALSE(transform->apply(cv::Mat(2, 2, CV_16UC1), resized, true));
+    }
+}
+
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Protocol", "[yarp::dev]")
+{
+    using namespace dinrail::multipleimages_livekit;
+
+    SECTION("Requests and replies")
+    {
+        ConfigureRequest request;
+        request.images = {{"rgb", 640, 480, 15.0}, {"depth", 0, 0, 2.5}};
+        ConfigureRequest decodedRequest;
+        REQUIRE(decode(encode(request), decodedRequest));
+        REQUIRE(decodedRequest.images.size() == 2);
+        CHECK(decodedRequest.images[0].name == "rgb");
+        CHECK(decodedRequest.images[0].width == 640);
+        CHECK(decodedRequest.images[1].fps == 2.5);
+
+        ConfigureReply reply;
+        reply.images = {{"depth", dinrail::ImageFormat::DEPTH16, 32, 24, "c/depth/depth"}};
+        reply.stampTrack = "c/stamps";
+        ConfigureReply decodedReply;
+        REQUIRE(decode(encode(reply), decodedReply));
+        CHECK(decodedReply.status == dinrail::StatusCode::Ok);
+        CHECK(decodedReply.stampTrack == "c/stamps");
+        REQUIRE(decodedReply.images.size() == 1);
+        CHECK(decodedReply.images[0].format == dinrail::ImageFormat::DEPTH16);
+        CHECK(decodedReply.images[0].track == "c/depth/depth");
+
+        ConfigureReply rejected;
+        rejected.status = dinrail::StatusCode::ResourceExhausted;
+        rejected.message = "no room";
+        REQUIRE(decode(encode(rejected), decodedReply));
+        CHECK(decodedReply.status == dinrail::StatusCode::ResourceExhausted);
+        CHECK(decodedReply.message == "no room");
+    }
+
+    SECTION("Stamps")
+    {
+        StampMessage message;
+        message.setStamp = {1234567890123ns, 4};
+        message.images = {{"rgb", 7, {1234567890123ns, 4}}};
+        StampMessage decoded;
+        REQUIRE(decode(encode(message), decoded));
+        CHECK(decoded.setStamp.time == 1234567890123ns);
+        CHECK(decoded.setStamp.sequenceNumber == 4);
+        REQUIRE(decoded.images.size() == 1);
+        CHECK(decoded.images[0].frameId == 7);
+    }
+
+    SECTION("Malformed messages are rejected")
+    {
+        ConfigureRequest request;
+        CHECK_FALSE(decode("", request));
+        CHECK_FALSE(decode("[1, 2]", request));
+        CHECK_FALSE(decode(R"({"version": 99, "images": []})", request));
+        CHECK_FALSE(decode(R"({"version": 1, "images": [{"name": "rgb"}]})", request));
+        StampMessage stamp;
+        CHECK_FALSE(decode(R"({"set": [1], "images": []})", stamp));
+    }
+
+    SECTION("Depth frames")
+    {
+        cv::Mat depth(3, 5, CV_16UC1);
+        for (int i = 0; i < 15; ++i)
+        {
+            depth.at<std::uint16_t>(i / 5, i % 5) = static_cast<std::uint16_t>(i * 1000 + 258);
+        }
+        std::vector<std::uint8_t> payload = encodeDepthFrame(42, depth);
+        REQUIRE(payload.size() == 12 + 30);
+
+        std::uint32_t frameId = 0;
+        cv::Mat decoded;
+        REQUIRE(decodeDepthFrame(payload, frameId, decoded));
+        CHECK(frameId == 42);
+        CHECK(sameImage(depth, decoded));
+
+        payload.pop_back();
+        CHECK_FALSE(decodeDepthFrame(payload, frameId, decoded));
+        CHECK_FALSE(decodeDepthFrame({}, frameId, decoded));
+    }
+}
+
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Streaming", "[yarp::dev]")
+{
+    Setup setup;
+    auto client = setup.openClient("client_a", kTwoImages);
+    REQUIRE(client);
+
+    std::vector<std::string> names;
+    REQUIRE(client->getImageNames(names).ok());
+    CHECK(names == std::vector<std::string>{"rgb", "depth"});
+
+    dinrail::MultipleImagesData data;
+    SECTION("Nothing is received before the first cycle")
+    {
+        REQUIRE(client->getImages(data).ok());
+        REQUIRE(data.images.size() == 2);
+        CHECK(data.images.at("rgb").status.state() == dinrail::ImageState::MISSING);
+        CHECK(data.images.at("depth").status.state() == dinrail::ImageState::MISSING);
+    }
+
+    SECTION("Images set in the camera are received with the requested size")
+    {
+        setup.step(0ms);
+        REQUIRE(client->getImages(data).ok());
+        CHECK(data.allImagesValid());
+        CHECK(data.stamp.time == setup.cameraTime());
+        CHECK(data.stamp.sequenceNumber == setup.sequence());
+
+        const dinrail::ImageSample& rgb = data.images.at("rgb");
+        CHECK(rgb.stamp.time == setup.cameraTime());
+        REQUIRE(dinrail::hasImageFormat(rgb.image, dinrail::ImageFormat::BGR8));
+        CHECK(rgb.image.size() == cv::Size(32, 24));
+        CHECK(rgb.image.at<cv::Vec3b>(5, 7) == cv::Vec3b(10 + setup.sequence(), 20, 30));
+
+        const dinrail::ImageSample& depth = data.images.at("depth");
+        REQUIRE(dinrail::hasImageFormat(depth.image, dinrail::ImageFormat::DEPTH16));
+        CHECK(sameImage(depth.image, setup.camera().depthImage()));
+    }
+
+    SECTION("Each image is sent at its own rate")
+    {
+        setup.step(0ms);
+        REQUIRE(client->getImages(data).ok());
+        const auto firstStamp = data.stamp.time;
+
+        // Neither image is due yet.
+        setup.step(20ms);
+        REQUIRE(client->getImages(data).ok());
+        CHECK(data.stamp.time == firstStamp);
+        CHECK(data.allImagesValid());
+
+        // Only the image at 10 Hz is due, so the one at 5 Hz is older than the set.
+        setup.step(80ms);
+        REQUIRE(client->getImages(data).ok());
+        CHECK(data.stamp.time == setup.cameraTime());
+        CHECK(data.images.at("rgb").status.state() == dinrail::ImageState::VALID);
+        CHECK(data.images.at("depth").status.state() == dinrail::ImageState::NOT_SYNCHRONIZED);
+        CHECK(data.images.at("depth").stamp.time == firstStamp);
+
+        // Both are due again.
+        setup.step(100ms);
+        REQUIRE(client->getImages(data).ok());
+        CHECK(data.allImagesValid());
+        CHECK(data.stamp.time == setup.cameraTime());
+    }
+
+    SECTION("An image that the camera does not provide is not sent")
+    {
+        setup.step(0ms);
+        REQUIRE(client->getImages(data).ok());
+        const auto firstStamp = data.stamp.time;
+        const cv::Mat firstDepth = data.images.at("depth").image.clone();
+
+        // Both are due, but the depth is missing, so the client keeps the previous one
+        setup.step(200ms, dinrail::ImageState::MISSING);
+        REQUIRE(client->getImages(data).ok());
+        CHECK(data.stamp.time == setup.cameraTime());
+        CHECK(data.images.at("rgb").status.state() == dinrail::ImageState::VALID);
+        CHECK(data.images.at("depth").status.state() == dinrail::ImageState::NOT_SYNCHRONIZED);
+        CHECK(data.images.at("depth").stamp.time == firstStamp);
+        CHECK(sameImage(data.images.at("depth").image, firstDepth));
+
+        // When the camera provides it again, it is sent again
+        setup.step(200ms);
+        REQUIRE(client->getImages(data).ok());
+        CHECK(data.allImagesValid());
+    }
+
+    SECTION("Calibration follows the requested size")
+    {
+        dinrail::CameraIntrinsics intrinsics;
+        REQUIRE(client->getImageIntrinsics("rgb", intrinsics).ok());
+        CHECK(intrinsics.cameraMatrix(0, 0) == Catch::Approx(25.0));
+        CHECK(intrinsics.cameraMatrix(1, 1) == Catch::Approx(30.0));
+        CHECK(intrinsics.cameraMatrix(0, 2) == Catch::Approx((32 + 0.5) * 0.5 - 0.5));
+        CHECK(intrinsics.cameraMatrix(1, 2) == Catch::Approx((24 + 0.5) * 0.5 - 0.5));
+        CHECK(intrinsics.distortionModel == "plumb_bob");
+        REQUIRE(intrinsics.distortionCoefficients);
+        CHECK(intrinsics.distortionCoefficients->size() == 5);
+
+        REQUIRE(client->getImageIntrinsics("depth", intrinsics).ok());
+        CHECK(intrinsics.cameraMatrix(0, 0) == Catch::Approx(50.0));
+        CHECK(intrinsics.cameraMatrix(0, 2) == Catch::Approx(32.0));
+        CHECK(client->getImageIntrinsics("other", intrinsics).code()
+              == dinrail::StatusCode::NotFound);
+
+        std::unordered_map<std::string, std::string> frameNames{{"stale", "stale"}};
+        REQUIRE(client->getImagesFrameNames(frameNames).ok());
+        CHECK(frameNames
+              == std::unordered_map<std::string, std::string>{{"rgb", "rgb_optical"},
+                                                              {"depth", "depth_optical"}});
+
+        dinrail::ImagesExtrinsics extrinsics;
+        REQUIRE(client->getImagesExtrinsics("base", extrinsics).ok());
+        CHECK(extrinsics.stamp.time == 5ns);
+        CHECK(extrinsics.transforms.size() == 2);
+        CHECK(extrinsics.transforms.at("rgb")(0, 3) == 0.1);
+        CHECK(client->getImagesExtrinsics("unknown", extrinsics).code()
+              == dinrail::StatusCode::NotFound);
+    }
+}
+
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::MultipleClients", "[yarp::dev]")
+{
+    Setup setup;
+    auto small = setup.openClient("client_a", "(images (rgb (width 32) (height 24) (fps 10)))");
+    auto full = setup.openClient("client_b",
+                                 "(images (rgb (fps 30)) (depth (width 32) (height 24) (fps 30)))");
+    REQUIRE(small);
+    REQUIRE(full);
+
+    CHECK(setup.hub.trackNames()
+          == std::vector<std::string>{"client_a/rgb",
+                                      "client_a/stamps",
+                                      "client_b/depth/depth",
+                                      "client_b/rgb",
+                                      "client_b/stamps"});
+
+    setup.step(0ms);
+    dinrail::MultipleImagesData smallData;
+    dinrail::MultipleImagesData fullData;
+    REQUIRE(small->getImages(smallData).ok());
+    REQUIRE(full->getImages(fullData).ok());
+
+    CHECK(smallData.images.size() == 1);
+    CHECK(smallData.images.at("rgb").image.size() == cv::Size(32, 24));
+    CHECK(fullData.images.size() == 2);
+    CHECK(fullData.images.at("rgb").image.size() == cv::Size(kWidth, kHeight));
+    CHECK(fullData.images.at("depth").image.size() == cv::Size(32, 24));
+    CHECK(fullData.allImagesValid());
+
+    // A client does not have access to the calibration of the images that it did not request.
+    dinrail::CameraIntrinsics intrinsics;
+    CHECK(small->getImageIntrinsics("depth", intrinsics).code() == dinrail::StatusCode::NotFound);
+
+    // The faster client gets the new frames while the slower one is not due yet.
+    setup.step(40ms);
+    REQUIRE(small->getImages(smallData).ok());
+    REQUIRE(full->getImages(fullData).ok());
+    CHECK(smallData.stamp.time < fullData.stamp.time);
+
+    // Leaving the room frees the tracks of the client.
+    small->close();
+    setup.settle();
+    CHECK(setup.hub.trackNames()
+          == std::vector<std::string>{"client_b/depth/depth", "client_b/rgb", "client_b/stamps"});
+    full->close();
+    setup.settle();
+    CHECK(setup.hub.trackNames().empty());
+}
+
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Rejections", "[yarp::dev]")
+{
+    SECTION("Invalid requests")
+    {
+        Setup setup;
+        CHECK_FALSE(setup.openClient("c", "(images (unknown (fps 10)))"));
+        CHECK_FALSE(setup.openClient("c", "(images (rgb (width 128) (height 96) (fps 10)))"));
+        CHECK_FALSE(setup.openClient("c", "(images (rgb (fps 100)))"));
+        CHECK_FALSE(setup.openClient("c", "(images (rgb (width 32) (fps 10)))"));
+        CHECK_FALSE(setup.openClient("c", "(images (rgb))"));
+        CHECK_FALSE(setup.openClient("c", "(images (rgb (fps 10)) (rgb (fps 10)))"));
+        CHECK_FALSE(setup.openClient("c", ""));
+        CHECK(setup.hub.trackNames().empty());
+        CHECK(setup.openClient("c", "(images (rgb (fps 10)))"));
+    }
+
+    SECTION("Unknown server")
+    {
+        Setup setup;
+        auto client = std::make_unique<DinRailMultipleImagesNWCLiveKit>();
+        client->setRoomFactory([&] { return std::make_unique<mock::MockRoom>(setup.hub, "c"); });
+        yarp::os::Property config;
+        config.fromString("(images (rgb (fps 10)))");
+        config.put("url", "ws://mock");
+        config.put("token", "mock_token");
+        config.put("server_identity", "nobody");
+        CHECK_FALSE(client->open(config));
+    }
+
+    SECTION("Wrong room")
+    {
+        Setup setup;
+        setup.hub.roomName = "another_room";
+        CHECK_FALSE(setup.openClient("c", "(images (rgb (fps 10)))"));
+    }
+
+    SECTION("Maximum number of clients")
+    {
+        Setup setup("(max_clients 1)");
+        auto first = setup.openClient("a", "(images (rgb (fps 10)))");
+        REQUIRE(first);
+        CHECK_FALSE(setup.openClient("b", "(images (rgb (fps 10)))"));
+        first->close();
+        setup.settle();
+        CHECK(setup.openClient("b", "(images (rgb (fps 10)))"));
+    }
+
+    SECTION("Maximum pixel rate")
+    {
+        Setup setup("(max_total_pixel_rate 100000)");
+        auto first = setup.openClient("a", "(images (rgb (fps 30)))");
+        REQUIRE(first);
+        CHECK_FALSE(setup.openClient("b", "(images (rgb (fps 30)))"));
+        CHECK(setup.openClient("b", "(images (rgb (width 16) (height 12) (fps 30)))"));
+    }
+}
+
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Reconnection", "[yarp::dev]")
+{
+    Setup setup;
+    auto client = setup.openClient("client_a", kTwoImages);
+    REQUIRE(client);
+    setup.step(0ms);
+
+    dinrail::MultipleImagesData data;
+    REQUIRE(client->getImages(data).ok());
+    REQUIRE(data.allImagesValid());
+
+    SECTION("The server restarts")
+    {
+        setup.server().close();
+        CHECK(client->getImages(data).code() == dinrail::StatusCode::Unavailable);
+
+        // The client sends its request again when the server is back.
+        REQUIRE(setup.openServer());
+        REQUIRE(waitFor([&] {
+            setup.step(200ms);
+            return client->getImages(data).ok() && data.allImagesValid()
+                   && data.stamp.time == setup.cameraTime();
+        }));
+    }
+
+    SECTION("The client reconnects")
+    {
+        const auto trackSids = [&] {
+            std::set<std::string> sids;
+            for (const mock::TrackInfo& track : setup.hub.tracks())
+            {
+                sids.insert(track.sid);
+            }
+            return sids;
+        };
+        const std::set<std::string> before = trackSids();
+        REQUIRE(before.size() == 3);
+
+        for (mock::MockRoom* room : setup.hub.rooms())
+        {
+            if (room->localIdentity() == "client_a")
+            {
+                room->simulateReconnection();
+            }
+        }
+
+        // The request is sent again, so the server publishes new tracks for the client.
+        REQUIRE(waitFor([&] {
+            const std::set<std::string> after = trackSids();
+            return after.size() == 3 && after != before;
+        }));
+        // A frame sent before the client processes the reply is dropped, so keep producing them.
+        REQUIRE(waitFor([&] {
+            setup.step(200ms);
+            return client->getImages(data).ok() && data.allImagesValid()
+                   && data.stamp.time == setup.cameraTime();
+        }));
+    }
+}

@@ -40,6 +40,15 @@ add_library(dinrail-yarp-conversions
 )
 add_library(dinrail::dinrail-yarp-conversions ALIAS dinrail-yarp-conversions)
 
+# IMultipleImages has no YARP equivalent, and it depends on OpenCV
+if(DINRAIL_USES_OPENCV)
+    target_sources(dinrail-yarp-conversions PRIVATE
+        dinrail/YarpMultipleImagesAdapters.cpp
+        dinrail/YarpMultipleImagesAdapters.h
+    )
+    target_link_libraries(dinrail-yarp-conversions PUBLIC dinrail::dinrail-camera)
+endif()
+
 
 target_link_libraries(dinrail-yarp-conversions    PUBLIC
         dinrail::dinrail
@@ -98,9 +107,18 @@ install(FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/dinrail/YarpStatusConverter.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/dinrail)
 
+if(DINRAIL_USES_OPENCV)
+    install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/dinrail/YarpMultipleImagesAdapters.h
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/dinrail)
+endif()
+
 include(InstallBasicPackageFiles)
 # Workaround for https://github.com/robotology/ycm-cmake-modules/pull/481
 set(_name "dinrail-yarp")
+set(_dinrail_yarp_dependencies "YARP COMPONENTS os dev")
+if(DINRAIL_USES_OPENCV)
+    list(APPEND _dinrail_yarp_dependencies "dinrail-camera")
+endif()
 install_basic_package_files(${PROJECT_NAME}
                             COMPATIBILITY AnyNewerVersion
                             EXPORT ${PROJECT_NAME}
@@ -108,4 +126,4 @@ install_basic_package_files(${PROJECT_NAME}
                             NAMESPACE dinrail-yarp::
                             CONFIG_TEMPLATE ${CMAKE_CURRENT_SOURCE_DIR}/dinrail-yarp-config.cmake.in
                             LOWERCASE_FILENAMES
-                            DEPENDENCIES "YARP COMPONENTS os dev")
+                            DEPENDENCIES ${_dinrail_yarp_dependencies})

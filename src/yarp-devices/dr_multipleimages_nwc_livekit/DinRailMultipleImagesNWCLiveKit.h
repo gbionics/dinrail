@@ -1,0 +1,158 @@
+// SPDX-FileCopyrightText: Generative Bionics S.R.L.
+// SPDX-License-Identifier: BSD-3-Clause
+
+#ifndef DINRAIL_MULTIPLEIMAGES_NWC_LIVEKIT_H
+#define DINRAIL_MULTIPLEIMAGES_NWC_LIVEKIT_H
+
+#include "LiveKitTransport.h"
+#include "MultipleImagesLiveKitProtocol.h"
+
+#include <dinrail/IMultipleImages.h>
+
+#include <yarp/dev/DeviceDriver.h>
+
+#include <opencv2/core/mat.hpp>
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+// clang-format off
+/**
+ * @brief `dr_multipleimages_nwc_livekit`: network wrapper client that exposes
+ * dinrail::IMultipleImages for the images streamed by a `dr_multipleimages_nws_livekit` through
+ * LiveKit (WebRTC).
+ *
+ * The device joins the LiveKit room of the server, and asks it to stream only the listed images,
+ * at the listed size and rate, so that each client can tune the bandwidth that it uses.
+ *
+ * | Parameter name  | Type   | Units | Default Value   | Required | Description                                                                                       |
+ * |:---------------:|:------:|:-----:|:---------------:|:--------:|:-------------------------------------------------------------------------------------------------:|
+ * | url             | string | -     | `LIVEKIT_URL`   | Yes (*)  | URL of the LiveKit server, for example `ws://localhost:7880`                                      |
+ * | token           | string | -     | `LIVEKIT_TOKEN` | Yes (*)  | Access token of this participant. The identity in the token must be unique in the room            |
+ * | room_name       | string | -     | -               | No       | If set, the device fails to open if the room of the token has a different name                    |
+ * | server_identity | string | -     | -               | Yes      | Identity of the participant running `dr_multipleimages_nws_livekit`                               |
+ * | sync_tolerance  | double | s     | 0.01            | No       | Maximum difference between the stamps of two images to consider them synchronized                 |
+ * | images          | group  | -     | -               | Yes      | One subgroup for each requested image, named as the image, see below                              |
+ *
+ * (*) If the parameter is missing, the environment variable in the default value column is used.
+ *
+ * Each subgroup of `images` has the following parameters:
+ *
+ * | Parameter name | Type   | Units | Default Value | Required | Description                                                                              |
+ * |:--------------:|:------:|:-----:|:-------------:|:--------:|:----------------------------------------------------------------------------------------:|
+ * | fps            | double | Hz    | -             | Yes      | Rate at which the image is streamed, at most the one of the server                       |
+ * | width          | int    | pixel | 0 (native)    | No       | Width of the image. If width and height are set, the image is cropped to their aspect ratio |
+ * | height         | int    | pixel | 0 (native)    | No       | Height of the image, it must be set together with width                                  |
+ *
+ * For example, in a yarprobotinterface xml file:
+ * ~~~xml
+ * <group name="images">
+ *   <group name="rgb"><param name="width">640</param><param name="height">480</param><param name="fps">15</param></group>
+ *   <group name="depth"><param name="width">320</param><param name="height">240</param><param name="fps">5</param></group>
+ * </group>
+ * ~~~
+ *
+ * The device fails to open if the server rejects the request. If the connection is lost, or
+ * the server restarts, the request is sent again as soon as possible.
+ *
+ * Each image reported by getImages() has the stamp that the server read from the device. The
+ * stamp of the set is the most recent one among the images, and the other images are valid if
+ * their stamp differs by at most `sync_tolerance`, otherwise they are reported as
+ * dinrail::ImageState::NOT_SYNCHRONIZED. Images that have not been received yet are
+ * dinrail::ImageState::MISSING. The images are as large as requested, and the intrinsics are
+ * the ones of the image after cropping and resizing.
+ */
+// clang-format on
+class DinRailMultipleImagesNWCLiveKit : public yarp::dev::DeviceDriver,
+                                        public dinrail::IMultipleImages
+{
+public:
+    DinRailMultipleImagesNWCLiveKit() = default;
+    DinRailMultipleImagesNWCLiveKit(const DinRailMultipleImagesNWCLiveKit&) = delete;
+    DinRailMultipleImagesNWCLiveKit(DinRailMultipleImagesNWCLiveKit&&) = delete;
+    DinRailMultipleImagesNWCLiveKit& operator=(const DinRailMultipleImagesNWCLiveKit&) = delete;
+    DinRailMultipleImagesNWCLiveKit& operator=(DinRailMultipleImagesNWCLiveKit&&) = delete;
+    ~DinRailMultipleImagesNWCLiveKit() override;
+
+    // yarp::dev::DeviceDriver
+    bool open(yarp::os::Searchable& config) override;
+    bool close() override;
+
+    // dinrail::IMultipleImages
+    dinrail::Status getImageNames(std::vector<std::string>& imageNames) override;
+    dinrail::Status getImages(dinrail::MultipleImagesData& data) override;
+    dinrail::Status getImageIntrinsics(const std::string& imageName,
+                                       dinrail::CameraIntrinsics& intrinsics) override;
+    dinrail::Status
+    getImagesFrameNames(std::unordered_map<std::string, std::string>& frameNames) override;
+    dinrail::Status getImagesExtrinsics(const std::string& referenceFrameName,
+                                        dinrail::ImagesExtrinsics& extrinsics) override;
+
+    /**
+     * @brief Replace the factory of the LiveKit room. It must be called before open().
+     *
+     * Used to test the device without a LiveKit server.
+     */
+    void setRoomFactory(dinrail::livekit_transport::RoomFactory factory);
+
+private:
+    struct ImageState
+    {
+        dinrail::multipleimages_livekit::ImageStream stream;
+        bool streamKnown{false};
+
+        // Frames and stamps arrive separately, and they are matched by frame id.
+        std::map<std::uint32_t, cv::Mat> frames;
+        std::map<std::uint32_t, dinrail::Stamp> stamps;
+
+        bool hasLatest{false};
+        std::uint32_t latestFrameId{0};
+        cv::Mat latest;
+        dinrail::Stamp latestStamp;
+    };
+
+    bool parseImages(yarp::os::Searchable& config);
+    dinrail::Status configureStreams();
+    dinrail::Status
+    callRpc(const std::string& method, const std::string& payload, std::string& response);
+    void requestConfiguration();
+    void workerLoop();
+
+    void onVideoFrame(const std::string& name,
+                      const std::uint8_t* rgba,
+                      int width,
+                      int height,
+                      const std::optional<dinrail::livekit_transport::FrameMetadata>& metadata);
+    void onDepthFrame(const std::string& name, const std::vector<std::uint8_t>& payload);
+    void onStampMessage(const std::vector<std::uint8_t>& payload);
+    void storeFrame(ImageState& state, std::uint32_t frameId, cv::Mat&& frame);
+    static void commitIfComplete(ImageState& state, std::uint32_t frameId);
+
+    dinrail::livekit_transport::RoomFactory m_roomFactory{
+        &dinrail::livekit_transport::createSdkRoom};
+    std::string m_serverIdentity;
+    std::chrono::nanoseconds m_syncTolerance{std::chrono::milliseconds(10)};
+    std::vector<dinrail::multipleimages_livekit::ImageRequest> m_requests;
+
+    std::mutex m_mutex;
+    std::shared_ptr<dinrail::livekit_transport::IRoom> m_room;
+    std::unordered_map<std::string, ImageState> m_images;
+    bool m_configured{false};
+
+    std::mutex m_workerMutex;
+    std::condition_variable m_workerCondition;
+    std::thread m_worker;
+    bool m_configurationRequested{false};
+    bool m_stopWorker{false};
+};
+
+#endif // DINRAIL_MULTIPLEIMAGES_NWC_LIVEKIT_H

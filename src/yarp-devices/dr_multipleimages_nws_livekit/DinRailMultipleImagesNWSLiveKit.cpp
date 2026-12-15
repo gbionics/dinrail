@@ -1,0 +1,732 @@
+// SPDX-FileCopyrightText: Generative Bionics S.R.L.
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include "DinRailMultipleImagesNWSLiveKit.h"
+
+#include "MultipleImagesLiveKitProtocol.h"
+
+#include <yarp/dev/PolyDriver.h>
+#include <yarp/os/LogComponent.h>
+#include <yarp/os/LogStream.h>
+
+#include <opencv2/imgproc.hpp>
+
+#include <algorithm>
+#include <cstdlib>
+#include <numeric>
+
+namespace
+{
+YARP_LOG_COMPONENT(MULTIPLEIMAGES_NWS, "dinrail.devices.dr_multipleimages_nws_livekit")
+
+using namespace dinrail::livekit_transport;
+using namespace dinrail::multipleimages_livekit;
+
+std::string readParameterOrEnvironment(yarp::os::Searchable& config,
+                                       const char* parameter,
+                                       const char* environmentVariable)
+{
+    if (config.check(parameter))
+    {
+        return config.find(parameter).asString();
+    }
+    const char* value = std::getenv(environmentVariable);
+    return value != nullptr ? value : "";
+}
+
+std::uint64_t toMicroseconds(const dinrail::Stamp& stamp)
+{
+    return stamp.time.count() < 0 ? 0 : static_cast<std::uint64_t>(stamp.time.count() / 1000);
+}
+
+std::optional<dinrail::ImageFormat> formatOf(const cv::Mat& image)
+{
+    for (const dinrail::ImageFormat format :
+         {dinrail::ImageFormat::BGR8, dinrail::ImageFormat::BGRA8, dinrail::ImageFormat::DEPTH16})
+    {
+        if (dinrail::hasImageFormat(image, format))
+        {
+            return format;
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+DinRailMultipleImagesNWSLiveKit::DinRailMultipleImagesNWSLiveKit()
+    : yarp::os::PeriodicThread(0.033)
+    , m_roomFactory(&createSdkRoom)
+    , m_clock(&std::chrono::steady_clock::now)
+{
+}
+
+DinRailMultipleImagesNWSLiveKit::~DinRailMultipleImagesNWSLiveKit()
+{
+    close();
+}
+
+void DinRailMultipleImagesNWSLiveKit::setRoomFactory(RoomFactory factory)
+{
+    m_roomFactory = std::move(factory);
+}
+
+void DinRailMultipleImagesNWSLiveKit::setClock(
+    std::function<std::chrono::steady_clock::time_point()> clock)
+{
+    m_clock = std::move(clock);
+}
+
+bool DinRailMultipleImagesNWSLiveKit::open(yarp::os::Searchable& config)
+{
+    close();
+    {
+        std::lock_guard<std::mutex> lock(m_jobsMutex);
+        m_stopWorker = false;
+    }
+
+    const std::string url = readParameterOrEnvironment(config, "url", "LIVEKIT_URL");
+    const std::string token = readParameterOrEnvironment(config, "token", "LIVEKIT_TOKEN");
+    if (url.empty() || token.empty())
+    {
+        yCError(MULTIPLEIMAGES_NWS) << "The parameters 'url' and 'token' are required, or they "
+                                       "must be set in the environment variables LIVEKIT_URL "
+                                       "and LIVEKIT_TOKEN";
+        return false;
+    }
+    const std::string roomName = config.check("room_name") ? config.find("room_name").asString()
+                                                           : "";
+
+    m_period = config.check("period", yarp::os::Value(0.033)).asFloat64();
+    if (m_period <= 0.0)
+    {
+        yCError(MULTIPLEIMAGES_NWS) << "Parameter 'period' must be positive, got" << m_period;
+        return false;
+    }
+    const int maxClients = config.check("max_clients", yarp::os::Value(4)).asInt32();
+    if (maxClients <= 0)
+    {
+        yCError(MULTIPLEIMAGES_NWS)
+            << "Parameter 'max_clients' must be positive, got" << maxClients;
+        return false;
+    }
+    m_maxClients = static_cast<std::size_t>(maxClients);
+    m_maxTotalPixelRate = config.check("max_total_pixel_rate", yarp::os::Value(0.0)).asFloat64();
+    if (m_maxTotalPixelRate < 0.0)
+    {
+        yCError(MULTIPLEIMAGES_NWS)
+            << "Parameter 'max_total_pixel_rate' cannot be negative, got" << m_maxTotalPixelRate;
+        return false;
+    }
+
+    auto room = m_roomFactory();
+    if (!room)
+    {
+        yCError(MULTIPLEIMAGES_NWS) << "Failed to create the LiveKit room";
+        return false;
+    }
+
+    RoomEvents events;
+    // The events are handled in the worker thread, not to call the SDK from its own handlers.
+    events.participantDisconnected = [this](const std::string& identity) {
+        enqueueJob([this, identity] { removeClient(identity); });
+    };
+    events.disconnected = [this] { enqueueJob([this] { removeAllClients(); }); };
+    if (!room->connect(url, token, std::move(events)))
+    {
+        yCError(MULTIPLEIMAGES_NWS) << "Failed to connect to" << url;
+        return false;
+    }
+    if (!roomName.empty() && room->roomName() != roomName)
+    {
+        yCError(MULTIPLEIMAGES_NWS) << "Connected to the room" << room->roomName()
+                                    << "instead of the requested" << roomName;
+        room->disconnect();
+        return false;
+    }
+
+    room->registerRpcHandler(kConfigureMethod,
+                             [this](const std::string& caller, const std::string& payload) {
+                                 return handleConfigure(caller, payload);
+                             });
+    room->registerRpcHandler(kGetIntrinsicsMethod,
+                             [this](const std::string& caller, const std::string& payload) {
+                                 return handleGetIntrinsics(caller, payload);
+                             });
+    room->registerRpcHandler(kGetFrameNamesMethod,
+                             [this](const std::string& caller, const std::string&) {
+                                 return handleGetFrameNames(caller);
+                             });
+    room->registerRpcHandler(kGetExtrinsicsMethod,
+                             [this](const std::string& caller, const std::string& payload) {
+                                 return handleGetExtrinsics(caller, payload);
+                             });
+
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_room = std::move(room);
+        yCInfo(MULTIPLEIMAGES_NWS)
+            << "Connected to the room" << m_room->roomName() << "as" << m_room->localIdentity();
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_jobsMutex);
+        m_stopWorker = false;
+    }
+    m_worker = std::thread(&DinRailMultipleImagesNWSLiveKit::workerLoop, this);
+    return true;
+}
+
+bool DinRailMultipleImagesNWSLiveKit::close()
+{
+    detach();
+    stopWorker();
+    removeAllClients();
+
+    std::unique_ptr<IRoom> room;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        room = std::move(m_room);
+    }
+    // The room is disconnected without the lock, as its events and handlers take it.
+    if (room)
+    {
+        room->disconnect();
+    }
+    return true;
+}
+
+bool DinRailMultipleImagesNWSLiveKit::attach(yarp::dev::PolyDriver* poly)
+{
+    if (poly == nullptr || !poly->isValid())
+    {
+        yCError(MULTIPLEIMAGES_NWS) << "Invalid device passed to attach";
+        return false;
+    }
+
+    dinrail::IMultipleImages* sensor = nullptr;
+    if (!poly->view(sensor) || sensor == nullptr)
+    {
+        yCError(MULTIPLEIMAGES_NWS) << "Attached device does not implement "
+                                       "dinrail::IMultipleImages";
+        return false;
+    }
+
+    detach();
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_sensor = sensor;
+    }
+
+    setPeriod(m_period);
+    return start();
+}
+
+bool DinRailMultipleImagesNWSLiveKit::detach()
+{
+    if (isRunning())
+    {
+        stop();
+    }
+    // The clients cannot be served without the device.
+    removeAllClients();
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_sensor = nullptr;
+    return true;
+}
+
+void DinRailMultipleImagesNWSLiveKit::run()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_sensor == nullptr || m_clients.empty())
+    {
+        return;
+    }
+
+    if (!m_sensor->getImages(m_data).ok())
+    {
+        yCWarning(MULTIPLEIMAGES_NWS, "Failed to get the images from the attached device");
+        return;
+    }
+
+    const auto now = m_clock();
+    for (auto& [identity, client] : m_clients)
+    {
+        if (client.ready)
+        {
+            publishToClient(client, now);
+        }
+    }
+}
+
+void DinRailMultipleImagesNWSLiveKit::publishToClient(Client& client,
+                                                      std::chrono::steady_clock::time_point now)
+{
+    // A frame is sent also if it is slightly early, to avoid to skip a cycle because of jitter.
+    const auto tolerance = std::chrono::round<std::chrono::nanoseconds>(
+        std::chrono::duration<double>(m_period / 2.0));
+
+    StampMessage message;
+    message.setStamp = m_data.stamp;
+    for (ClientImage& image : client.images)
+    {
+        const auto sample = m_data.images.find(image.name);
+        if (sample == m_data.images.end()
+            || sample->second.status.state() == dinrail::ImageState::MISSING)
+        {
+            continue;
+        }
+        if (image.lastSent && now - *image.lastSent < image.interval - tolerance)
+        {
+            continue;
+        }
+        if (!dinrail::hasImageFormat(sample->second.image, image.format)
+            || !image.transform.apply(sample->second.image,
+                                      image.resized,
+                                      usesDataTrack(image.format)))
+        {
+            yCWarning(MULTIPLEIMAGES_NWS) << "The image" << image.name
+                                          << "does not have the size or format that was requested";
+            continue;
+        }
+
+        const dinrail::Stamp stamp = sample->second.status ? m_data.stamp : sample->second.stamp;
+        const std::uint32_t frameId = image.nextFrameId++;
+        bool sent = false;
+        if (usesDataTrack(image.format))
+        {
+            sent = image.depth->push(encodeDepthFrame(frameId, image.resized),
+                                     toMicroseconds(stamp));
+        } else
+        {
+            cv::cvtColor(image.resized,
+                         image.rgba,
+                         image.format == dinrail::ImageFormat::BGR8 ? cv::COLOR_BGR2RGBA
+                                                                    : cv::COLOR_BGRA2RGBA);
+            sent = image.video->pushFrame(image.rgba.data,
+                                          image.rgba.cols,
+                                          image.rgba.rows,
+                                          {frameId, toMicroseconds(stamp)});
+        }
+        image.lastSent = now;
+        if (sent)
+        {
+            message.images.push_back({image.name, frameId, stamp});
+        }
+    }
+
+    if (!message.images.empty())
+    {
+        const std::string payload = encode(message);
+        client.stamps->push({payload.begin(), payload.end()}, toMicroseconds(message.setStamp));
+    }
+}
+
+void DinRailMultipleImagesNWSLiveKit::removeClient(const std::string& identity)
+{
+    {
+        // Destroyed after the lock is released, as it unpublishes the tracks
+        std::optional<Client> removed;
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto node = m_clients.extract(identity);
+        if (node.empty())
+        {
+            return;
+        }
+        removed = std::move(node.mapped());
+    }
+    yCInfo(MULTIPLEIMAGES_NWS) << "Stopped streaming to" << identity;
+}
+
+void DinRailMultipleImagesNWSLiveKit::removeAllClients()
+{
+    // Destroyed after the lock is released, as it unpublishes the tracks
+    std::map<std::string, Client> removed;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    removed.swap(m_clients);
+}
+
+void DinRailMultipleImagesNWSLiveKit::publishClient(const std::string& identity,
+                                                    std::uint64_t generation,
+                                                    std::shared_ptr<Client> replaced)
+{
+    replaced.reset();
+
+    struct TrackSpec
+    {
+        std::string name;
+        dinrail::ImageFormat format;
+        cv::Size size;
+        double fps;
+    };
+    IRoom* room = nullptr;
+    std::vector<TrackSpec> specs;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto client = m_clients.find(identity);
+        if (!m_room || client == m_clients.end() || client->second.generation != generation)
+        {
+            return;
+        }
+        room = m_room.get();
+        for (const ClientImage& image : client->second.images)
+        {
+            specs.push_back({image.name, image.format, image.transform.size(), image.fps});
+        }
+    }
+
+    std::vector<std::unique_ptr<IVideoTrackPublisher>> videos(specs.size());
+    std::vector<std::unique_ptr<IDataTrackPublisher>> depths(specs.size());
+    bool published = true;
+    for (std::size_t i = 0; i < specs.size() && published; ++i)
+    {
+        if (usesDataTrack(specs[i].format))
+        {
+            depths[i] = room->publishDataTrack(depthTrackName(identity, specs[i].name));
+            published = depths[i] != nullptr;
+        } else
+        {
+            videos[i] = room->publishVideoTrack(videoTrackName(identity, specs[i].name),
+                                                specs[i].size.width,
+                                                specs[i].size.height,
+                                                specs[i].fps);
+            published = videos[i] != nullptr;
+        }
+    }
+    std::unique_ptr<IDataTrackPublisher> stamps;
+    if (published)
+    {
+        stamps = room->publishDataTrack(stampTrackName(identity));
+        published = stamps != nullptr;
+    }
+
+    if (!published)
+    {
+        yCError(MULTIPLEIMAGES_NWS) << "Failed to publish the tracks for" << identity;
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto client = m_clients.find(identity);
+        if (client == m_clients.end() || client->second.generation != generation)
+        {
+            // The request was replaced or removed meanwhile, so the new tracks are discarded.
+            return;
+        }
+        if (!published)
+        {
+            // Nothing can be streamed to this client. The tracks are destroyed after the lock.
+            replaced = std::make_shared<Client>(std::move(client->second));
+            m_clients.erase(client);
+            return;
+        }
+        for (std::size_t i = 0; i < specs.size(); ++i)
+        {
+            client->second.images[i].video = std::move(videos[i]);
+            client->second.images[i].depth = std::move(depths[i]);
+        }
+        client->second.stamps = std::move(stamps);
+        client->second.ready = true;
+    }
+    yCInfo(MULTIPLEIMAGES_NWS) << "Streaming" << specs.size() << "images to" << identity;
+}
+
+void DinRailMultipleImagesNWSLiveKit::enqueueJob(std::function<void()> job)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_jobsMutex);
+        if (m_stopWorker)
+        {
+            return;
+        }
+        m_jobs.push_back(std::move(job));
+    }
+    m_jobsCondition.notify_all();
+}
+
+void DinRailMultipleImagesNWSLiveKit::workerLoop()
+{
+    std::unique_lock<std::mutex> lock(m_jobsMutex);
+    while (true)
+    {
+        m_jobsCondition.wait(lock, [this] { return m_stopWorker || !m_jobs.empty(); });
+        if (m_stopWorker)
+        {
+            return;
+        }
+        std::function<void()> job = std::move(m_jobs.front());
+        m_jobs.pop_front();
+        m_jobRunning = true;
+
+        lock.unlock();
+        job();
+        lock.lock();
+
+        m_jobRunning = false;
+        m_jobsCondition.notify_all();
+    }
+}
+
+void DinRailMultipleImagesNWSLiveKit::stopWorker()
+{
+    {
+        std::lock_guard<std::mutex> lock(m_jobsMutex);
+        m_stopWorker = true;
+        m_jobs.clear();
+    }
+    m_jobsCondition.notify_all();
+    if (m_worker.joinable())
+    {
+        m_worker.join();
+    }
+}
+
+void DinRailMultipleImagesNWSLiveKit::waitForPendingJobs()
+{
+    std::unique_lock<std::mutex> lock(m_jobsMutex);
+    m_jobsCondition.wait(lock, [this] { return m_jobs.empty() && !m_jobRunning; });
+}
+
+std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& caller,
+                                                             const std::string& payload)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+
+    ConfigureReply reply;
+    const auto reject = [&](dinrail::StatusCode code, const std::string& message) {
+        yCWarning(MULTIPLEIMAGES_NWS) << "Rejected the request of" << caller << ":" << message;
+        reply.status = code;
+        reply.message = message;
+        return encode(reply);
+    };
+
+    ConfigureRequest request;
+    if (!decode(payload, request))
+    {
+        return reject(dinrail::StatusCode::InvalidArgument,
+                      "Malformed request or unsupported protocol version");
+    }
+    if (m_sensor == nullptr || !m_room)
+    {
+        return reject(dinrail::StatusCode::FailedPrecondition, "No device is attached");
+    }
+    if (request.images.empty())
+    {
+        return reject(dinrail::StatusCode::InvalidArgument, "No image was requested");
+    }
+    if (m_clients.find(caller) == m_clients.end() && m_clients.size() >= m_maxClients)
+    {
+        return reject(dinrail::StatusCode::ResourceExhausted,
+                      "The maximum number of clients was reached");
+    }
+    if (!m_sensor->getImages(m_data).ok())
+    {
+        return reject(dinrail::StatusCode::Unavailable,
+                      "The attached device cannot provide the images");
+    }
+
+    // Validate the whole request before changing anything.
+    const double maxFps = (1.0 / m_period) * (1.0 + 1e-6);
+    Client client;
+    for (const ImageRequest& requested : request.images)
+    {
+        if (std::any_of(client.images.begin(), client.images.end(), [&](const ClientImage& image) {
+                return image.name == requested.name;
+            }))
+        {
+            return reject(dinrail::StatusCode::InvalidArgument,
+                          "The image " + requested.name + " is requested more than once");
+        }
+        const auto sample = m_data.images.find(requested.name);
+        if (sample == m_data.images.end())
+        {
+            return reject(dinrail::StatusCode::NotFound, "Unknown image " + requested.name);
+        }
+        if (sample->second.status.state() == dinrail::ImageState::MISSING)
+        {
+            return reject(dinrail::StatusCode::Unavailable,
+                          "The image " + requested.name + " is not available");
+        }
+        const auto format = formatOf(sample->second.image);
+        if (!format)
+        {
+            return reject(dinrail::StatusCode::Unimplemented,
+                          "The image " + requested.name + " has an unsupported format");
+        }
+        if (!(requested.fps > 0.0) || requested.fps > maxFps)
+        {
+            return reject(dinrail::StatusCode::InvalidArgument,
+                          "The rate of " + requested.name + " must be in (0, 1/period]");
+        }
+        const auto transform = ImageStreamTransform::compute(sample->second.image.size(),
+                                                             requested.width,
+                                                             requested.height);
+        if (!transform)
+        {
+            return reject(dinrail::StatusCode::InvalidArgument,
+                          "The size requested for " + requested.name
+                              + " is invalid or larger than the native one");
+        }
+
+        ClientImage image;
+        image.name = requested.name;
+        image.format = *format;
+        image.transform = *transform;
+        image.interval = std::chrono::round<std::chrono::nanoseconds>(
+            std::chrono::duration<double>(1.0 / requested.fps));
+        image.fps = requested.fps;
+        client.pixelRate += static_cast<double>(transform->size().area()) * requested.fps;
+        client.images.push_back(std::move(image));
+    }
+
+    if (m_maxTotalPixelRate > 0.0)
+    {
+        double total = client.pixelRate;
+        for (const auto& [identity, other] : m_clients)
+        {
+            total += identity == caller ? 0.0 : other.pixelRate;
+        }
+        if (total > m_maxTotalPixelRate)
+        {
+            return reject(dinrail::StatusCode::ResourceExhausted,
+                          "The requested pixel rate exceeds the available one");
+        }
+    }
+
+    // A new request replaces the previous one of the same client. The tracks of the old request are
+    // removed and the ones of the new request are published by the worker thread, as the SDK
+    // cannot do it in the handler of an RPC. Until then, nothing is streamed to the client.
+    client.generation = ++m_lastGeneration;
+    for (const ClientImage& image : client.images)
+    {
+        const cv::Size size = image.transform.size();
+        reply.images.push_back({image.name,
+                                image.format,
+                                size.width,
+                                size.height,
+                                usesDataTrack(image.format) ? depthTrackName(caller, image.name)
+                                                            : videoTrackName(caller, image.name)});
+    }
+    reply.stampTrack = stampTrackName(caller);
+
+    std::shared_ptr<Client> replaced;
+    if (auto previous = m_clients.extract(caller))
+    {
+        replaced = std::make_shared<Client>(std::move(previous.mapped()));
+    }
+    const std::uint64_t generation = client.generation;
+    m_clients[caller] = std::move(client);
+    enqueueJob([this, caller, generation, replaced = std::move(replaced)]() mutable {
+        publishClient(caller, generation, std::move(replaced));
+    });
+    return encode(reply);
+}
+
+std::string DinRailMultipleImagesNWSLiveKit::handleGetIntrinsics(const std::string& caller,
+                                                                 const std::string& payload)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+
+    IntrinsicsReply reply;
+    const auto fail = [&](dinrail::StatusCode code) {
+        reply.status = code;
+        return encode(reply);
+    };
+
+    std::string imageName;
+    if (!decodeIntrinsicsRequest(payload, imageName))
+    {
+        return fail(dinrail::StatusCode::InvalidArgument);
+    }
+    if (m_sensor == nullptr)
+    {
+        return fail(dinrail::StatusCode::FailedPrecondition);
+    }
+    const auto client = m_clients.find(caller);
+    if (client == m_clients.end())
+    {
+        return fail(dinrail::StatusCode::FailedPrecondition);
+    }
+    const auto image
+        = std::find_if(client->second.images.begin(),
+                       client->second.images.end(),
+                       [&](const ClientImage& candidate) { return candidate.name == imageName; });
+    if (image == client->second.images.end())
+    {
+        return fail(dinrail::StatusCode::NotFound);
+    }
+
+    dinrail::CameraIntrinsics native;
+    if (const dinrail::Status status = m_sensor->getImageIntrinsics(imageName, native);
+        !status.ok())
+    {
+        return fail(status.code());
+    }
+    reply.intrinsics = image->transform.transformIntrinsics(native);
+    return encode(reply);
+}
+
+std::string DinRailMultipleImagesNWSLiveKit::handleGetFrameNames(const std::string& caller)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+
+    FrameNamesReply reply;
+    const auto client = m_clients.find(caller);
+    if (m_sensor == nullptr || client == m_clients.end())
+    {
+        reply.status = dinrail::StatusCode::FailedPrecondition;
+        return encode(reply);
+    }
+
+    std::unordered_map<std::string, std::string> frameNames;
+    if (const dinrail::Status status = m_sensor->getImagesFrameNames(frameNames); !status.ok())
+    {
+        reply.status = status.code();
+        return encode(reply);
+    }
+    for (const ClientImage& image : client->second.images)
+    {
+        if (const auto name = frameNames.find(image.name); name != frameNames.end())
+        {
+            reply.frameNames.emplace(*name);
+        }
+    }
+    return encode(reply);
+}
+
+std::string DinRailMultipleImagesNWSLiveKit::handleGetExtrinsics(const std::string& caller,
+                                                                 const std::string& payload)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+
+    ExtrinsicsReply reply;
+    std::string referenceFrameName;
+    if (!decodeExtrinsicsRequest(payload, referenceFrameName))
+    {
+        reply.status = dinrail::StatusCode::InvalidArgument;
+        return encode(reply);
+    }
+    const auto client = m_clients.find(caller);
+    if (m_sensor == nullptr || client == m_clients.end())
+    {
+        reply.status = dinrail::StatusCode::FailedPrecondition;
+        return encode(reply);
+    }
+
+    dinrail::ImagesExtrinsics extrinsics;
+    if (const dinrail::Status status
+        = m_sensor->getImagesExtrinsics(referenceFrameName, extrinsics);
+        !status.ok())
+    {
+        reply.status = status.code();
+        return encode(reply);
+    }
+    reply.extrinsics.stamp = extrinsics.stamp;
+    for (const ClientImage& image : client->second.images)
+    {
+        if (const auto transform = extrinsics.transforms.find(image.name);
+            transform != extrinsics.transforms.end())
+        {
+            reply.extrinsics.transforms.emplace(*transform);
+        }
+    }
+    return encode(reply);
+}

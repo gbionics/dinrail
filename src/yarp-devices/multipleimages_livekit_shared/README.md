@@ -1,0 +1,121 @@
+# dr_multipleimages_nws_livekit and dr_multipleimages_nwc_livekit
+
+These YARP devices stream the images of a `dinrail::IMultipleImages` device over the network
+using [LiveKit](https://livekit.io) (WebRTC), following the
+[LiveKit teleoperation robot guide](https://docs.livekit.io/robotics/teleop/robot/).
+They are only built if dinrail is compiled with `DINRAIL_USES_YARP`, `DINRAIL_USES_OPENCV` and
+`DINRAIL_USES_LIVEKIT` set to `ON`.
+
+* `dr_multipleimages_nws_livekit` (network wrapper server) joins a LiveKit room, and it is attached
+  to the device that provides the images, for example with `yarprobotinterface`.
+* `dr_multipleimages_nwc_livekit` (network wrapper client) joins the same room and it implements
+  `dinrail::IMultipleImages` for the images that it requested.
+
+A room can have several servers (each one with its own identity), and each server can have several
+clients. Each client chooses the images that it needs, with their size and rate, so that the
+bandwidth can be tuned separately for each of them.
+
+## Parameters of dr_multipleimages_nws_livekit
+
+| Parameter name       | Type   | Units   | Default Value   | Required | Description                                                                                          |
+|:---------------------|:------:|:-------:|:---------------:|:--------:|:-----------------------------------------------------------------------------------------------------|
+| url                  | string | -       | `LIVEKIT_URL`   | Yes (*)  | URL of the LiveKit server, for example `ws://localhost:7880`                                         |
+| token                | string | -       | `LIVEKIT_TOKEN` | Yes (*)  | Access token of the server participant, that determines the room and the identity of the server      |
+| room_name            | string | -       | -               | No       | If set, the device fails to open if the room of the token has a different name                      |
+| period               | double | s       | 0.033           | No       | Period of the thread that reads the images, and so the highest rate that a client can request        |
+| max_clients          | int    | -       | 4               | No       | Maximum number of clients at the same time                                                           |
+| max_total_pixel_rate | double | pixel/s | 0 (no limit)    | No       | Maximum sum, over all the clients and images, of `width * height * fps`                              |
+
+(*) If the parameter is missing, the environment variable in the default value column is used.
+
+## Parameters of dr_multipleimages_nwc_livekit
+
+| Parameter name  | Type   | Units | Default Value   | Required | Description                                                                              |
+|:----------------|:------:|:-----:|:---------------:|:--------:|:-----------------------------------------------------------------------------------------|
+| url             | string | -     | `LIVEKIT_URL`   | Yes (*)  | URL of the LiveKit server                                                                |
+| token           | string | -     | `LIVEKIT_TOKEN` | Yes (*)  | Access token of the client. Its identity must be unique in the room                      |
+| room_name       | string | -     | -               | No       | If set, the device fails to open if the room of the token has a different name          |
+| server_identity | string | -     | -               | Yes      | Identity of the participant running `dr_multipleimages_nws_livekit`                      |
+| sync_tolerance  | double | s     | 0.01            | No       | Maximum difference between the stamps of two images to consider them synchronized       |
+| images          | group  | -     | -               | Yes      | One subgroup for each requested image, named as the image                                |
+
+Each subgroup of `images` has the following parameters:
+
+| Parameter name | Type   | Units | Default Value | Required | Description                                                                  |
+|:---------------|:------:|:-----:|:-------------:|:--------:|:-----------------------------------------------------------------------------|
+| fps            | double | Hz    | -             | Yes      | Rate of the image, at most `1/period` of the server                          |
+| width          | int    | pixel | 0 (native)    | No       | Width of the image, together with height                                     |
+| height         | int    | pixel | 0 (native)    | No       | Height of the image, together with width                                     |
+
+For example, in a `yarprobotinterface` xml file:
+
+~~~xml
+<device type="dr_multipleimages_nwc_livekit" name="camera_client">
+  <param name="url">wss://my-project.livekit.cloud</param>
+  <param name="server_identity">robot</param>
+  <group name="images">
+    <group name="rgb"><param name="width">640</param><param name="height">480</param><param name="fps">15</param></group>
+    <group name="depth"><param name="width">320</param><param name="height">240</param><param name="fps">5</param></group>
+  </group>
+</device>
+~~~
+
+## Behaviour
+
+* The client sends its request to the server with a LiveKit RPC. The server rejects the whole request,
+  and the client fails to open, if an image does not exist or it is not available yet, if the size is
+  larger than the native one, if the rate is higher than `1/period`, or if `max_clients` or
+  `max_total_pixel_rate` would be exceeded. The request cannot be changed while the device is open.
+* The server crops each image to the aspect ratio of the requested size (symmetrically), and resizes it
+  (with nearest neighbour interpolation for the depth, not to create measurements). The intrinsics
+  returned by the client are the ones of the image that it receives. The frame names and the
+  extrinsics are the same of the device, but only for the requested images.
+* The server sends a frame when at least `1/fps` has passed since the last one for that client and image,
+  and it does not read the images while there are no clients.
+* Nothing is published for a client until its request was accepted and the tracks are ready, so
+  `getImages()` of the client reports the images as `ImageState::MISSING` until then. After a
+  disconnection of the client or the server, the client sends its request again.
+* The stamp of each image is the one read by the server. The stamp of a set is the most recent
+  among its images, and the other images are valid if their stamp differs by at most
+  `sync_tolerance`, otherwise they are `ImageState::NOT_SYNCHRONIZED`. As each image has its own
+  rate, images with different rates are not always synchronized.
+
+## Wire protocol
+
+For each client, identified by the identity in its token, the server publishes:
+
+| Track                                     | Type  | Content                                                                          |
+|:------------------------------------------|:-----:|:---------------------------------------------------------------------------------|
+| `<client identity>/<image name>`          | video | BGR8 and BGRA8 images, as RGBA frames. The frame metadata has `frame_id` and the stamp in `user_timestamp` |
+| `<client identity>/<image name>/depth`    | data  | DEPTH16 images: little-endian `frame_id`, `width` and `height` (32 bit), then the 16-bit pixels |
+| `<client identity>/stamps`                | data  | JSON with the stamps of the images sent in the same cycle, matched by `frame_id` |
+
+Requests and replies of the RPC methods `dinrail.multipleimages.configure`, `.get_intrinsics`,
+`.get_frame_names` and `.get_extrinsics` are JSON, see `MultipleImagesLiveKitProtocol.h`. Video is
+compressed by LiveKit with a lossy codec and without alpha channel, while the depth is lossless
+and not compressed, so it uses much more bandwidth: choose a small size or a low rate.
+
+The LiveKit SDK does not allow to restrict who can subscribe to the tracks of a server, so a client
+that knows the name of the tracks of another one can receive its images. Use separate rooms for
+clients that must not see each other.
+
+## Authentication
+
+The devices use the token that they are given, and they do not generate one. The tokens must be created by
+a trusted service with the API key and secret of the LiveKit server, for example with
+`lk token create --join --room my-room -i robot --grant '{"canPublish":true,"canPublishData":true,"canSubscribe":true}'`.
+The server and each client need a different identity, and all of them need to publish and subscribe.
+
+## Building and testing
+
+The LiveKit C++ SDK is not available in conda-forge, so it must be installed separately (for example
+from the [prebuilt releases](https://github.com/livekit/client-sdk-cpp/releases)): CMake fails if it is
+not found, so add its prefix to `CMAKE_PREFIX_PATH` or set `LiveKit_DIR` to its `lib/cmake/LiveKit`
+folder. Its shared libraries (`livekit` and `livekit_ffi`) are not copied or installed by dinrail, so
+they must be found at runtime like any other dependency (for example in `PATH` on Windows or
+`LD_LIBRARY_PATH` on Linux, or installed in the prefix of the environment). The `pixi` tasks do not
+enable `DINRAIL_USES_LIVEKIT`, so add it to the configure arguments once the SDK is installed.
+The tests run with a mock of LiveKit, using `dr_camera_fake` as source of images, so they
+do not need a server. To also try the SDK, start `livekit-server --dev` and run
+`harness_device_DinRailMultipleImagesLiveKit "[.livekit_server]"` with `LIVEKIT_URL`,
+`LIVEKIT_SERVER_TOKEN`, `LIVEKIT_SERVER_IDENTITY` and `LIVEKIT_CLIENT_TOKEN` set.

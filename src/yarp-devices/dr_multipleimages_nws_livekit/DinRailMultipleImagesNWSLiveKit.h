@@ -1,0 +1,186 @@
+// SPDX-FileCopyrightText: Generative Bionics S.R.L.
+// SPDX-License-Identifier: BSD-3-Clause
+
+#ifndef DINRAIL_MULTIPLEIMAGES_NWS_LIVEKIT_H
+#define DINRAIL_MULTIPLEIMAGES_NWS_LIVEKIT_H
+
+#include "ImageStreamTransform.h"
+#include "LiveKitTransport.h"
+
+#include <dinrail/IMultipleImages.h>
+
+#include <yarp/dev/DeviceDriver.h>
+#include <yarp/dev/WrapperSingle.h>
+#include <yarp/os/PeriodicThread.h>
+
+#include <opencv2/core/mat.hpp>
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+// clang-format off
+/**
+ * @brief `dr_multipleimages_nws_livekit`: network wrapper server for dinrail::IMultipleImages
+ * that streams the images through LiveKit (WebRTC).
+ *
+ * The device joins a LiveKit room, and streams the images of the attached device to the
+ * `dr_multipleimages_nwc_livekit` clients in the same room. Each client chooses the images, the
+ * resolution and the rate that it needs, so that the bandwidth can be tuned for each of them:
+ * the server crops (to keep the aspect ratio), downscales and decimates the images separately
+ * for each client, and it publishes dedicated tracks for it.
+ * Nothing is captured, converted or encoded while there are no clients.
+ *
+ * | Parameter name       | Type   | Units  | Default Value  | Required | Description                                                                                                  |
+ * |:--------------------:|:------:|:------:|:--------------:|:--------:|:------------------------------------------------------------------------------------------------------------:|
+ * | url                  | string | -      | `LIVEKIT_URL`  | Yes (*)  | URL of the LiveKit server, for example `ws://localhost:7880`                                                 |
+ * | token                | string | -      | `LIVEKIT_TOKEN`| Yes (*)  | Access token of this participant, that determines the room and the identity of the server                    |
+ * | room_name            | string | -      | -              | No       | If set, the device fails to open if the room of the token has a different name                               |
+ * | period               | double | s      | 0.033          | No       | Period of the thread that reads the images. It is also the highest rate that a client can request           |
+ * | max_clients          | int    | -      | 4              | No       | Maximum number of clients streaming at the same time                                                         |
+ * | max_total_pixel_rate | double | pixel/s| 0 (no limit)   | No       | Maximum sum, over all the clients and images, of `width * height * fps`                                      |
+ *
+ * (*) If the parameter is missing, the environment variable in the default value column is used.
+ *
+ * The token must allow to publish video and data, and the tracks are published asynchronously after
+ * a request is accepted. See the README for the details and the wire protocol.
+ *
+ * A request that cannot be satisfied (unknown image, image not available yet, resolution larger
+ * than the native one, rate higher than `1/period`, or a limit exceeded) is rejected as a whole.
+ *
+ * The images are streamed as follows:
+ * - BGR8 and BGRA8 images use a video track named `<client identity>/<image name>`;
+ * - DEPTH16 images use a data track named `<client identity>/<image name>/depth`, with the raw
+ *   16-bit values, see `MultipleImagesLiveKitProtocol.h`;
+ * - the stamps use a data track named `<client identity>/stamps`.
+ *
+ * Video tracks are encoded by LiveKit with a lossy codec and without alpha channel.
+ *
+ * The tracks are named after the client, and every client subscribes only to its own, so that
+ * the bandwidth of a client is not affected by the requests of the others. The LiveKit SDK does
+ * not allow to restrict the subscription to a data track to a participant, so what is published
+ * is visible to the participants that are allowed to subscribe by their token: use a separate room
+ * for clients that must not see the images of each other.
+ */
+// clang-format on
+class DinRailMultipleImagesNWSLiveKit : public yarp::dev::DeviceDriver,
+                                        public yarp::os::PeriodicThread,
+                                        public yarp::dev::WrapperSingle
+{
+public:
+    DinRailMultipleImagesNWSLiveKit();
+    DinRailMultipleImagesNWSLiveKit(const DinRailMultipleImagesNWSLiveKit&) = delete;
+    DinRailMultipleImagesNWSLiveKit(DinRailMultipleImagesNWSLiveKit&&) = delete;
+    DinRailMultipleImagesNWSLiveKit& operator=(const DinRailMultipleImagesNWSLiveKit&) = delete;
+    DinRailMultipleImagesNWSLiveKit& operator=(DinRailMultipleImagesNWSLiveKit&&) = delete;
+    ~DinRailMultipleImagesNWSLiveKit() override;
+
+    // yarp::dev::DeviceDriver
+    bool open(yarp::os::Searchable& config) override;
+    bool close() override;
+
+    // yarp::dev::WrapperSingle
+    bool attach(yarp::dev::PolyDriver* poly) override;
+    bool detach() override;
+
+    // yarp::os::PeriodicThread
+    void run() override;
+
+    /**
+     * @brief Replace the factory of the LiveKit room. It must be called before open().
+     *
+     * Used to test the device without a LiveKit server.
+     */
+    void setRoomFactory(dinrail::livekit_transport::RoomFactory factory);
+
+    /**
+     * @brief Replace the clock that decides when a frame is due. Used for testing.
+     */
+    void setClock(std::function<std::chrono::steady_clock::time_point()> clock);
+
+    /**
+     * @brief Wait until the tracks of the clients have been published or removed.
+     *
+     * The tracks are published asynchronously after a request, as the LiveKit SDK does not allow to
+     * do it in the handlers of its RPCs and events. Used for testing.
+     */
+    void waitForPendingJobs();
+
+private:
+    struct ClientImage
+    {
+        std::string name;
+        dinrail::ImageFormat format{dinrail::ImageFormat::BGR8};
+        dinrail::multipleimages_livekit::ImageStreamTransform transform;
+        double fps{0.0};
+        std::chrono::nanoseconds interval{0};
+        std::optional<std::chrono::steady_clock::time_point> lastSent;
+        std::uint32_t nextFrameId{1};
+        std::unique_ptr<dinrail::livekit_transport::IVideoTrackPublisher> video;
+        std::unique_ptr<dinrail::livekit_transport::IDataTrackPublisher> depth;
+        cv::Mat resized;
+        cv::Mat rgba;
+    };
+
+    struct Client
+    {
+        std::vector<ClientImage> images;
+        std::unique_ptr<dinrail::livekit_transport::IDataTrackPublisher> stamps;
+        double pixelRate{0.0};
+        // Identifies the request, to discard the tracks of one that was replaced or removed
+        std::uint64_t generation{0};
+        // The images are streamed only when the tracks are published
+        bool ready{false};
+    };
+
+    std::string handleConfigure(const std::string& caller, const std::string& payload);
+    std::string handleGetIntrinsics(const std::string& caller, const std::string& payload);
+    std::string handleGetFrameNames(const std::string& caller);
+    std::string handleGetExtrinsics(const std::string& caller, const std::string& payload);
+
+    void publishToClient(Client& client, std::chrono::steady_clock::time_point now);
+
+    // The following functions talk to the LiveKit SDK, that can block until the room answers.
+    // They run in the worker thread, with no lock held, and never in the SDK handlers.
+    void publishClient(const std::string& identity,
+                       std::uint64_t generation,
+                       std::shared_ptr<Client> replaced);
+    void removeClient(const std::string& identity);
+    void removeAllClients();
+
+    void enqueueJob(std::function<void()> job);
+    void workerLoop();
+    void stopWorker();
+
+    std::mutex m_mutex;
+    dinrail::IMultipleImages* m_sensor{nullptr};
+    dinrail::MultipleImagesData m_data;
+
+    dinrail::livekit_transport::RoomFactory m_roomFactory;
+    std::function<std::chrono::steady_clock::time_point()> m_clock;
+    std::unique_ptr<dinrail::livekit_transport::IRoom> m_room;
+    std::map<std::string, Client> m_clients;
+    std::uint64_t m_lastGeneration{0};
+
+    std::mutex m_jobsMutex;
+    std::condition_variable m_jobsCondition;
+    std::deque<std::function<void()>> m_jobs;
+    std::thread m_worker;
+    bool m_jobRunning{false};
+    bool m_stopWorker{false};
+
+    double m_period{0.033};
+    std::size_t m_maxClients{4};
+    double m_maxTotalPixelRate{0.0};
+};
+
+#endif // DINRAIL_MULTIPLEIMAGES_NWS_LIVEKIT_H
