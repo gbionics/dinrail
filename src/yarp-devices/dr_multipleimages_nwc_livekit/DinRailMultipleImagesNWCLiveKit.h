@@ -70,9 +70,12 @@
  * The device fails to open if the server rejects the request. If the connection is lost, or
  * the server restarts, the request is sent again as soon as possible.
  *
- * Each image reported by getImages() has the stamp that the server read from the device. The
- * stamp of the set is the most recent one among the images, and the other images are valid if
- * their stamp differs by at most `sync_tolerance`, otherwise they are reported as
+ * Each image reported by getImages() has the stamp that the server read from the device, that
+ * travels in the same frame as the image (with a resolution of 1 microsecond). The images are taken
+ * from the most recent set of frames whose stamps differ by at most `sync_tolerance`, as the
+ * images sent together arrive on different tracks. If there is none, the most recent frame of
+ * each image is returned: the stamp of the set is the most recent one, and the other images are
+ * valid if their stamp differs by at most `sync_tolerance`, otherwise they are reported as
  * dinrail::ImageState::NOT_SYNCHRONIZED. Images that have not been received yet are
  * dinrail::ImageState::MISSING. The images are as large as requested, and the intrinsics are
  * the ones of the image after cropping and resizing.
@@ -111,18 +114,19 @@ public:
     void setRoomFactory(dinrail::livekit_transport::RoomFactory factory);
 
 private:
+    struct ReceivedFrame
+    {
+        dinrail::Stamp stamp;
+        cv::Mat image;
+    };
+
     struct ImageState
     {
         dinrail::multipleimages_livekit::ImageStream stream;
         bool streamKnown{false};
 
-        // Frames arrive separately from the stamp messages, and they are matched by frame id.
-        std::map<std::uint32_t, cv::Mat> frames;
-
-        bool hasLatest{false};
-        std::uint32_t latestFrameId{0};
-        cv::Mat latest;
-        dinrail::Stamp latestStamp;
+        // The most recent frames, from the oldest one. Each of them has its own stamp.
+        std::deque<ReceivedFrame> history;
     };
 
     bool parseImages(yarp::os::Searchable& config);
@@ -138,9 +142,7 @@ private:
                       int height,
                       const std::optional<dinrail::livekit_transport::FrameMetadata>& metadata);
     void onDepthFrame(const std::string& name, const std::vector<std::uint8_t>& payload);
-    void onStampMessage(const std::vector<std::uint8_t>& payload);
-    void storeFrame(ImageState& state, std::uint32_t frameId, cv::Mat&& frame);
-    void commitSets();
+    static void storeFrame(ImageState& state, const dinrail::Stamp& stamp, cv::Mat&& frame);
 
     dinrail::livekit_transport::RoomFactory m_roomFactory{
         &dinrail::livekit_transport::createSdkRoom};
@@ -148,12 +150,13 @@ private:
     std::chrono::nanoseconds m_syncTolerance{std::chrono::milliseconds(10)};
     std::vector<dinrail::multipleimages_livekit::ImageRequest> m_requests;
     double m_fps{0.0};
+    // How much older than the newest frame a synchronized set of images can be, to wait for the
+    // images that travel on another track. It is a bit more than the period of the images.
+    std::chrono::nanoseconds m_maxLag{0};
 
     std::mutex m_mutex;
     std::shared_ptr<dinrail::livekit_transport::IRoom> m_room;
     std::unordered_map<std::string, ImageState> m_images;
-    // Sets of images that were sent together and are not published yet, the oldest first
-    std::deque<dinrail::multipleimages_livekit::StampMessage> m_pendingSets;
     bool m_configured{false};
 
     std::mutex m_workerMutex;

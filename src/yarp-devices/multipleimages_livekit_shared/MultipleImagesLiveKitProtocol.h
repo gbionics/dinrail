@@ -10,6 +10,7 @@
 
 #include <opencv2/core/mat.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -20,8 +21,10 @@
  * Wire protocol between `dr_multipleimages_nws_livekit` and `dr_multipleimages_nwc_livekit`.
  *
  * - Each client sends a `configure` RPC to the server with the images, size and rate it wants.
- * - The server publishes, only for that client: a video track for each BGR8/BGRA8 image, a data
- *   track with raw 16-bit frames for each DEPTH16 image, and a data track with the stamps.
+ * - The server publishes, only for that client: a video track for each BGR8/BGRA8 image and a
+ *   data track for each DEPTH16 image. Every frame carries the stamp of its image, so that it is
+ *   never separated from it: in the metadata of the video frames (`frame_id` is the sequence
+ *   number and `user_timestamp` the time in microseconds), and in the header of the depth frames.
  * - The calibration (intrinsics, frame names, extrinsics) is requested through RPC.
  *
  * Requests and replies are UTF-8 JSON strings. The tracks are named after the identity of the
@@ -30,7 +33,7 @@
 namespace dinrail::multipleimages_livekit
 {
 
-inline constexpr int kProtocolVersion = 3;
+inline constexpr int kProtocolVersion = 4;
 
 inline constexpr const char* kConfigureMethod = "dinrail.multipleimages.configure";
 inline constexpr const char* kGetIntrinsicsMethod = "dinrail.multipleimages.get_intrinsics";
@@ -42,10 +45,20 @@ std::optional<int> peekVersion(const std::string& payload);
 
 /** Name of the video track of an image sent to a client. */
 std::string videoTrackName(const std::string& clientIdentity, const std::string& imageName);
-/** Name of the data track with the raw 16-bit frames of a depth image sent to a client. */
+/** Name of the data track with the frames of a depth image sent to a client. */
 std::string depthTrackName(const std::string& clientIdentity, const std::string& imageName);
-/** Name of the data track with the stamp messages sent to a client. */
-std::string stampTrackName(const std::string& clientIdentity);
+
+/** The time of a stamp is sent in microseconds, so its resolution on the network is 1 us. */
+inline std::uint64_t stampTimeUs(const Stamp& stamp)
+{
+    const auto us = std::chrono::duration_cast<std::chrono::microseconds>(stamp.time).count();
+    return us > 0 ? static_cast<std::uint64_t>(us) : 0;
+}
+
+inline Stamp stampFromWire(std::int32_t sequenceNumber, std::uint64_t timeUs)
+{
+    return Stamp{std::chrono::microseconds(static_cast<std::int64_t>(timeUs)), sequenceNumber};
+}
 
 /** Image requested by a client. A width or height of 0 means the native one. */
 struct ImageRequest
@@ -101,21 +114,8 @@ struct ConfigureReply
     StatusCode status{StatusCode::Ok};
     std::string message;
     std::vector<ImageStream> images;
-    std::string stampTrack;
-};
-
-/** Images sent in the same publishing cycle of a client, as described by the stamp track. */
-struct StampMessage
-{
-    struct Image
-    {
-        std::string name;
-        std::uint32_t frameId{0};
-        Stamp stamp;
-    };
-
-    Stamp setStamp;
-    std::vector<Image> images;
+    // Rate at which the images are sent, that is the requested one or the maximum one
+    double fps{0.0};
 };
 
 struct IntrinsicsReply
@@ -140,8 +140,6 @@ std::string encode(const ConfigureRequest& request);
 bool decode(const std::string& payload, ConfigureRequest& request);
 std::string encode(const ConfigureReply& reply);
 bool decode(const std::string& payload, ConfigureReply& reply);
-std::string encode(const StampMessage& message);
-bool decode(const std::string& payload, StampMessage& message);
 
 std::string encodeIntrinsicsRequest(const std::string& imageName);
 bool decodeIntrinsicsRequest(const std::string& payload, std::string& imageName);
@@ -157,9 +155,10 @@ std::string encode(const ExtrinsicsReply& reply);
 bool decode(const std::string& payload, ExtrinsicsReply& reply);
 
 /**
- * Binary payload of a data track frame with a DEPTH16 image: a little-endian header with
- * `frame_id`, `width` and `height` (three 32-bit unsigned integers) followed by the pixels
- * compressed without loss with RVL (Wilson, "Fast Lossless Depth Image Compression", 2017).
+ * Binary payload of a data track frame with a DEPTH16 image: a little-endian header with the
+ * sequence number of the stamp (32 bit), its time in microseconds (64 bit), `width` and `height`
+ * (32 bit each), followed by the pixels compressed without loss with RVL (Wilson, "Fast Lossless
+ * Depth Image Compression", 2017).
  *
  * The pixels are read in row-major order, and they are split into runs of zeros (pixels without a
  * measurement) and runs of non-zero pixels. The stream is a sequence of nibbles (4 bits, two for
@@ -171,9 +170,9 @@ bool decode(const std::string& payload, ExtrinsicsReply& reply);
  *
  * @param expectedSize If not empty, the decoding fails if the image has another size.
  */
-std::vector<std::uint8_t> encodeDepthFrame(std::uint32_t frameId, const cv::Mat& depth);
+std::vector<std::uint8_t> encodeDepthFrame(const Stamp& stamp, const cv::Mat& depth);
 bool decodeDepthFrame(const std::vector<std::uint8_t>& payload,
-                      std::uint32_t& frameId,
+                      Stamp& stamp,
                       cv::Mat& depth,
                       const cv::Size& expectedSize = {});
 

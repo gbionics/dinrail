@@ -353,11 +353,11 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Protocol", "[yarp::dev]")
 
         ConfigureReply reply;
         reply.images = {{"depth", dinrail::ImageFormat::DEPTH16, 32, 24, "c/depth/depth"}};
-        reply.stampTrack = "c/stamps";
+        reply.fps = 12.5;
         ConfigureReply decodedReply;
         REQUIRE(decode(encode(reply), decodedReply));
         CHECK(decodedReply.status == dinrail::StatusCode::Ok);
-        CHECK(decodedReply.stampTrack == "c/stamps");
+        CHECK(decodedReply.fps == 12.5);
         REQUIRE(decodedReply.images.size() == 1);
         CHECK(decodedReply.images[0].format == dinrail::ImageFormat::DEPTH16);
         CHECK(decodedReply.images[0].track == "c/depth/depth");
@@ -370,17 +370,14 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Protocol", "[yarp::dev]")
         CHECK(decodedReply.message == "no room");
     }
 
-    SECTION("Stamps")
+    SECTION("Stamps have the resolution of a microsecond")
     {
-        StampMessage message;
-        message.setStamp = {1234567890123ns, 4};
-        message.images = {{"rgb", 7, {1234567890123ns, 4}}};
-        StampMessage decoded;
-        REQUIRE(decode(encode(message), decoded));
-        CHECK(decoded.setStamp.time == 1234567890123ns);
-        CHECK(decoded.setStamp.sequenceNumber == 4);
-        REQUIRE(decoded.images.size() == 1);
-        CHECK(decoded.images[0].frameId == 7);
+        const dinrail::Stamp stamp{1234567890123ns, -4};
+        CHECK(stampTimeUs(stamp) == 1234567890);
+        const dinrail::Stamp restored = stampFromWire(stamp.sequenceNumber, stampTimeUs(stamp));
+        CHECK(restored.time == 1234567890000ns);
+        CHECK(restored.sequenceNumber == -4);
+        CHECK(stampTimeUs(dinrail::Stamp{-5ns, 1}) == 0);
     }
 
     SECTION("Malformed messages are rejected")
@@ -389,14 +386,12 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Protocol", "[yarp::dev]")
         CHECK_FALSE(decode("", request));
         CHECK_FALSE(decode("[1, 2]", request));
         CHECK_FALSE(decode(R"({"version": 99, "images": []})", request));
-        CHECK_FALSE(decode(R"({"version": 3, "fps": 10, "images": [{"name": "rgb"}]})", request));
-        StampMessage stamp;
-        CHECK_FALSE(decode(R"({"set": [1], "images": []})", stamp));
+        CHECK_FALSE(decode(R"({"version": 4, "fps": 10, "images": [{"name": "rgb"}]})", request));
     }
 
     SECTION("Depth frames")
     {
-        std::uint32_t frameId = 0;
+        dinrail::Stamp stamp;
         cv::Mat decoded;
 
         // A smooth image with holes and the extreme values is compressed without loss
@@ -412,54 +407,64 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Protocol", "[yarp::dev]")
         depth.at<std::uint16_t>(20, 30) = 1;
         depth.at<std::uint16_t>(20, 31) = 65535;
         depth.at<std::uint16_t>(20, 32) = 1;
-        std::vector<std::uint8_t> payload = encodeDepthFrame(42, depth);
+        const dinrail::Stamp sent{42'000'000ns, 7};
+        std::vector<std::uint8_t> payload = encodeDepthFrame(sent, depth);
         REQUIRE_FALSE(payload.empty());
-        CHECK(payload.size() < 12 + depth.total() * sizeof(std::uint16_t) / 3);
-        REQUIRE(decodeDepthFrame(payload, frameId, decoded));
-        CHECK(frameId == 42);
+        CHECK(payload.size() < 20 + depth.total() * sizeof(std::uint16_t) / 3);
+        REQUIRE(decodeDepthFrame(payload, stamp, decoded));
+        // The stamp is in the same frame as the pixels
+        CHECK(stamp.time == sent.time);
+        CHECK(stamp.sequenceNumber == 7);
         CHECK(sameImage(depth, decoded));
-        CHECK(decodeDepthFrame(payload, frameId, decoded, cv::Size(64, 48)));
+        CHECK(decodeDepthFrame(payload, stamp, decoded, cv::Size(64, 48)));
 
         // Noise does not compress, but it is still lossless
         cv::Mat noise(7, 9, CV_16UC1);
         cv::RNG rng(1234);
         rng.fill(noise, cv::RNG::UNIFORM, 0, 65536);
-        REQUIRE(decodeDepthFrame(encodeDepthFrame(1, noise), frameId, decoded));
+        REQUIRE(decodeDepthFrame(encodeDepthFrame(sent, noise), stamp, decoded));
         CHECK(sameImage(noise, decoded));
 
         // An image without measurements is tiny
         const cv::Mat empty = cv::Mat::zeros(480, 640, CV_16UC1);
-        payload = encodeDepthFrame(2, empty);
-        CHECK(payload.size() < 20);
-        REQUIRE(decodeDepthFrame(payload, frameId, decoded));
+        payload = encodeDepthFrame(sent, empty);
+        CHECK(payload.size() < 30);
+        REQUIRE(decodeDepthFrame(payload, stamp, decoded));
         CHECK(sameImage(empty, decoded));
 
-        payload = encodeDepthFrame(3, depth);
+        payload = encodeDepthFrame(sent, depth);
         SECTION("Truncated frames are rejected")
         {
             payload.pop_back();
             payload.pop_back();
-            CHECK_FALSE(decodeDepthFrame(payload, frameId, decoded));
-            CHECK_FALSE(decodeDepthFrame({}, frameId, decoded));
+            CHECK_FALSE(decodeDepthFrame(payload, stamp, decoded));
+            CHECK_FALSE(decodeDepthFrame({}, stamp, decoded));
         }
 
         SECTION("An unexpected size is rejected")
         {
-            CHECK_FALSE(decodeDepthFrame(payload, frameId, decoded, cv::Size(32, 24)));
+            CHECK_FALSE(decodeDepthFrame(payload, stamp, decoded, cv::Size(32, 24)));
         }
 
         SECTION("Invalid streams are rejected")
         {
+            // Header with a stamp of 0, and the given size
+            const auto frame = [](std::uint8_t width, std::uint8_t height, auto... stream) {
+                return std::vector<
+                    std::uint8_t>{0, 0, 0,      0, 0, 0,     0,
+                                  0, 0, 0,      0, 0, width, 0,
+                                  0, 0, height, 0, 0, 0,     static_cast<std::uint8_t>(stream)...};
+            };
             // A 1x1 image whose only pixel would have the value -1
-            const std::vector<std::uint8_t> negative{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0x10, 0x01};
-            CHECK_FALSE(decodeDepthFrame(negative, frameId, decoded));
-            // A large image described by a few bytes
-            const std::vector<std::uint8_t>
-                huge{1, 0, 0, 0, 0xFF, 0xFF, 0, 0, 0xFF, 0xFF, 0, 0, 0x00};
-            CHECK_FALSE(decodeDepthFrame(huge, frameId, decoded));
-            const std::vector<std::uint8_t>
-                large{1, 0, 0, 0, 0x00, 0x10, 0, 0, 0x00, 0x10, 0, 0, 0x00};
-            CHECK_FALSE(decodeDepthFrame(large, frameId, decoded, cv::Size(64, 48)));
+            CHECK_FALSE(decodeDepthFrame(frame(1, 1, 0x10, 0x01), stamp, decoded));
+            // The stream ends before the image
+            CHECK_FALSE(decodeDepthFrame(frame(4, 4, 0x00), stamp, decoded));
+            // An image that does not have the expected size, described by a few bytes
+            CHECK_FALSE(decodeDepthFrame(frame(255, 255, 0x00), stamp, decoded, cv::Size(64, 48)));
+            // A stamp that is not a time
+            std::vector<std::uint8_t> far = frame(1, 1, 0x00, 0x00);
+            far[11] = 0xFF;
+            CHECK_FALSE(decodeDepthFrame(far, stamp, decoded));
         }
     }
 }
@@ -637,8 +642,7 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::BrowserLikeClient", "[yarp::de
         REQUIRE(reply.images.size() == 1);
         CHECK(reply.images[0].format == dinrail::ImageFormat::BGR8);
         CHECK(reply.images[0].track == "browser/depth");
-        CHECK(setup.hub.trackNames()
-              == std::vector<std::string>{"browser/depth", "browser/stamps"});
+        CHECK(setup.hub.trackNames() == std::vector<std::string>{"browser/depth"});
 
         setup.step(0ms);
         std::lock_guard<std::mutex> lock(framesMutex);
@@ -713,7 +717,7 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::BrowserLikeClient", "[yarp::de
         request.images = {{"depth", 0, 0}, {"rgb", 0, 0}};
         request.images[0].render = kRenderColormap;
         REQUIRE(configure(request).status == dinrail::StatusCode::Ok);
-        CHECK(setup.hub.trackNames().size() == 3);
+        CHECK(setup.hub.trackNames().size() == 2);
 
         const ConfigureReply reply = configure(ConfigureRequest{});
         CHECK(reply.status == dinrail::StatusCode::Ok);
@@ -727,8 +731,104 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::BrowserLikeClient", "[yarp::de
             CHECK(depthFrames == 0);
         }
         CHECK(configure(request).status == dinrail::StatusCode::Ok);
-        CHECK(setup.hub.trackNames().size() == 3);
+        CHECK(setup.hub.trackNames().size() == 2);
     }
+}
+
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::StampsTravelWithTheImages", "[yarp::dev]")
+{
+    using namespace dinrail::multipleimages_livekit;
+
+    yarp::os::Network network;
+    mock::MockHub hub;
+
+    // A server that sends the frames when the test wants, to see what the client does when the
+    // images that were sent together do not arrive together, or when one of them is lost.
+    mock::MockRoom server(hub, "robot");
+    REQUIRE(server.connect("", "", {}));
+    server.registerRpcHandler(kConfigureMethod, [](const std::string&, const std::string&) {
+        ConfigureReply reply;
+        reply.fps = 10.0;
+        reply.images = {{"rgb", dinrail::ImageFormat::BGR8, 4, 4, "c/rgb"},
+                        {"depth", dinrail::ImageFormat::DEPTH16, 4, 4, "c/depth/depth"}};
+        return encode(reply);
+    });
+    auto rgbTrack = server.publishVideoTrack("c/rgb", 4, 4, 10.0);
+    auto depthTrack = server.publishDataTrack("c/depth/depth");
+    const auto sendRgb = [&](std::chrono::microseconds time, int sequence, std::uint8_t value) {
+        const std::vector<std::uint8_t> rgba(4 * 4 * 4, value);
+        rgbTrack->pushFrame(rgba.data(), 4, 4, {sequence, static_cast<std::uint64_t>(time.count())});
+    };
+    const auto sendDepth = [&](std::chrono::microseconds time, int sequence, std::uint16_t value) {
+        const cv::Mat depth(4, 4, CV_16UC1, cv::Scalar(value));
+        depthTrack->push(encodeDepthFrame(dinrail::Stamp{time, sequence}, depth),
+                         static_cast<std::uint64_t>(time.count()));
+    };
+
+    DinRailMultipleImagesNWCLiveKit client;
+    client.setRoomFactory([&] { return std::make_unique<mock::MockRoom>(hub, "c"); });
+    yarp::os::Property config;
+    config.fromString("(fps 10) (images (rgb (width 4) (height 4)) (depth (width 4) (height 4))) "
+                      "(server_identity robot) (room_name test_room) (url ws://mock) (token t)");
+    REQUIRE(client.open(config));
+
+    dinrail::MultipleImagesData data;
+    const auto rgbValue = [&] { return data.images.at("rgb").image.at<cv::Vec3b>(0, 0)[0]; };
+    const auto depthValue = [&] { return data.images.at("depth").image.at<std::uint16_t>(0, 0); };
+
+    // Only an image was received so far: the other one is missing
+    sendRgb(100ms, 1, 10);
+    REQUIRE(client.getImages(data).ok());
+    CHECK(data.images.at("rgb").status.state() == dinrail::ImageState::VALID);
+    CHECK(data.images.at("depth").status.state() == dinrail::ImageState::MISSING);
+
+    sendDepth(100ms, 1, 1000);
+    REQUIRE(client.getImages(data).ok());
+    CHECK(data.allImagesValid());
+    CHECK(data.stamp.time == 100ms);
+    CHECK(data.stamp.sequenceNumber == 1);
+    CHECK(data.images.at("depth").stamp.sequenceNumber == 1);
+
+    // The next video frame arrives before the depth: the client does not mix them, it keeps
+    // the previous set until the depth arrives
+    sendRgb(200ms, 2, 20);
+    REQUIRE(client.getImages(data).ok());
+    CHECK(data.allImagesValid());
+    CHECK(data.stamp.time == 100ms);
+    CHECK(rgbValue() == 10);
+    CHECK(depthValue() == 1000);
+
+    sendDepth(200ms, 2, 2000);
+    REQUIRE(client.getImages(data).ok());
+    CHECK(data.allImagesValid());
+    CHECK(data.stamp.time == 200ms);
+    CHECK(data.stamp.sequenceNumber == 2);
+    CHECK(rgbValue() == 20);
+    CHECK(depthValue() == 2000);
+
+    // A frame that is sent again does not change the set
+    sendDepth(200ms, 2, 2000);
+    REQUIRE(client.getImages(data).ok());
+    CHECK(data.allImagesValid());
+
+    // The depth is lost: after a while the newest video frame is returned, and the client says
+    // that the depth is not synchronized, with its own stamp
+    sendRgb(300ms, 3, 30);
+    sendRgb(400ms, 4, 40);
+    REQUIRE(client.getImages(data).ok());
+    CHECK(data.stamp.time == 400ms);
+    CHECK(data.images.at("rgb").status.state() == dinrail::ImageState::VALID);
+    CHECK(rgbValue() == 40);
+    CHECK(data.images.at("depth").status.state() == dinrail::ImageState::NOT_SYNCHRONIZED);
+    CHECK(data.images.at("depth").stamp.time == 200ms);
+    CHECK(depthValue() == 2000);
+
+    // And everything is synchronized again when it comes back
+    sendDepth(500ms, 5, 5000);
+    sendRgb(500ms, 5, 50);
+    REQUIRE(client.getImages(data).ok());
+    CHECK(data.allImagesValid());
+    CHECK(data.stamp.time == 500ms);
 }
 
 TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::SourceDescription", "[yarp::dev]")
@@ -763,11 +863,7 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::MultipleClients", "[yarp::dev]
     REQUIRE(full);
 
     CHECK(setup.hub.trackNames()
-          == std::vector<std::string>{"client_a/rgb",
-                                      "client_a/stamps",
-                                      "client_b/depth/depth",
-                                      "client_b/rgb",
-                                      "client_b/stamps"});
+          == std::vector<std::string>{"client_a/rgb", "client_b/depth/depth", "client_b/rgb"});
 
     setup.step(0ms);
     dinrail::MultipleImagesData smallData;
@@ -796,7 +892,7 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::MultipleClients", "[yarp::dev]
     small->close();
     setup.settle();
     CHECK(setup.hub.trackNames()
-          == std::vector<std::string>{"client_b/depth/depth", "client_b/rgb", "client_b/stamps"});
+          == std::vector<std::string>{"client_b/depth/depth", "client_b/rgb"});
     full->close();
     setup.settle();
     CHECK(setup.hub.trackNames().empty());
@@ -955,7 +1051,7 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Reconnection", "[yarp::dev]")
             return sids;
         };
         const std::set<std::string> before = trackSids();
-        REQUIRE(before.size() == 3);
+        REQUIRE(before.size() == 2);
 
         for (mock::MockRoom* room : setup.hub.rooms())
         {
@@ -968,7 +1064,7 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Reconnection", "[yarp::dev]")
         // The request is sent again, so the server publishes new tracks for the client.
         REQUIRE(waitFor([&] {
             const std::set<std::string> after = trackSids();
-            return after.size() == 3 && after != before;
+            return after.size() == 2 && after != before;
         }));
         // A frame sent before the client processes the reply is dropped, so keep producing them.
         REQUIRE(waitFor([&] {

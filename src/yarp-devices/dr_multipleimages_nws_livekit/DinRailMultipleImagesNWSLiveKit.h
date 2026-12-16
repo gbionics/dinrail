@@ -64,9 +64,9 @@
  *
  * The images are streamed as follows:
  * - BGR8 and BGRA8 images use a video track named `<client identity>/<image name>`;
- * - DEPTH16 images use a data track named `<client identity>/<image name>/depth`, with the raw
- *   16-bit values, see `MultipleImagesLiveKitProtocol.h`;
- * - the stamps use a data track named `<client identity>/stamps`.
+ * - DEPTH16 images use a data track named `<client identity>/<image name>/depth`, with the
+ *   losslessly compressed 16-bit values, see `MultipleImagesLiveKitProtocol.h`;
+ * - every frame carries the stamp of its image.
  *
  * Video tracks are encoded by LiveKit with a lossy codec and without alpha channel.
  *
@@ -158,7 +158,6 @@ private:
         std::string name;
         dinrail::ImageFormat format{dinrail::ImageFormat::BGR8};
         dinrail::multipleimages_livekit::ImageStreamTransform transform;
-        std::uint32_t nextFrameId{1};
         // A DEPTH16 image rendered with colors is sent as a video, with the depth range
         bool colormap{false};
         double rangeMin{0.0};
@@ -184,7 +183,6 @@ private:
         double fps{0.0};
         std::chrono::nanoseconds interval{0};
         std::optional<std::chrono::steady_clock::time_point> lastSent;
-        std::unique_ptr<dinrail::livekit_transport::IDataTrackPublisher> stamps;
         double pixelRate{0.0};
         // Identifies the request, to discard the tracks of one that was replaced or removed
         std::uint64_t generation{0};

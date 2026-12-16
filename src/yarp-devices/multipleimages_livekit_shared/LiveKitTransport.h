@@ -17,15 +17,14 @@ namespace dinrail::livekit_transport
 {
 
 /**
- * @brief Metadata attached to each published video frame.
- *
- * It lets the receiver match a frame with the stamp message that describes it, as the timestamp
- * of a received WebRTC frame is not guaranteed to match the one of the publisher.
+ * @brief Metadata attached to each published video frame: the stamp of the image, so that it is
+ * never separated from it (the timestamp of a received WebRTC frame is not guaranteed to match the
+ * one of the publisher).
  */
 struct FrameMetadata
 {
-    std::uint32_t frameId{0};
-    std::uint64_t userTimestampUs{0};
+    std::int32_t sequenceNumber{0};
+    std::uint64_t timeUs{0};
 };
 
 /**

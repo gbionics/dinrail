@@ -85,11 +85,14 @@ For example, in a `yarprobotinterface` xml file:
 * Nothing is published for a client until its request was accepted and the tracks are ready, so
   `getImages()` of the client reports the images as `ImageState::MISSING` until then. After a
   disconnection of the client or the server, the client sends its request again.
-* The stamp of each image is the one read by the server. The stamp of a set is the most recent
-  among its images, and the other images are valid if their stamp differs by at most
-  `sync_tolerance`, otherwise they are `ImageState::NOT_SYNCHRONIZED`. As the images are sent together
-  they have the same stamp, unless the device does not provide one of them in a cycle: then the client
-  keeps the previous one, that is `NOT_SYNCHRONIZED`.
+* The stamp of each image is the one read by the server, and it travels in the same frame as the
+  image (see below), so it can never be separated from it or lost on its own. The images that were
+  sent together travel on different tracks, so they do not arrive together: `getImages()` returns the
+  most recent set of frames whose stamps differ by at most `sync_tolerance`, looking back for at
+  most 1.5 periods of the rate. If there is none, for example because an image was not provided or it
+  was lost, it returns the most recent frame of each image: the stamp of the set is the most recent one,
+  and the images that differ from it by more than `sync_tolerance` are `ImageState::NOT_SYNCHRONIZED`,
+  each with its own stamp.
 
 ## Wire protocol
 
@@ -97,9 +100,10 @@ For each client, identified by the identity in its token, the server publishes:
 
 | Track                                     | Type  | Content                                                                          |
 |:------------------------------------------|:-----:|:---------------------------------------------------------------------------------|
-| `<client identity>/<image name>`          | video | BGR8 and BGRA8 images, as RGBA frames. The frame metadata has `frame_id` and the stamp in `user_timestamp` |
-| `<client identity>/<image name>/depth`    | data  | DEPTH16 images: little-endian `frame_id`, `width` and `height` (32 bit), then the pixels compressed without loss with RVL, see `encodeDepthFrame()` in `MultipleImagesLiveKitProtocol.h` |
-| `<client identity>/stamps`                | data  | JSON with the stamps of the images sent in the same cycle, matched by `frame_id` |
+| `<client identity>/<image name>`          | video | BGR8 and BGRA8 images, as RGBA frames. The stamp is in the frame metadata: the sequence number in `frame_id` and the time in microseconds in `user_timestamp` |
+| `<client identity>/<image name>/depth`    | data  | DEPTH16 images: little-endian sequence number (32 bit), time in microseconds (64 bit), `width` and `height` (32 bit), then the pixels compressed without loss with RVL, see `encodeDepthFrame()` in `MultipleImagesLiveKitProtocol.h` |
+
+The time of the stamps has the resolution of a microsecond on the network.
 
 Requests and replies of the RPC methods `dinrail.multipleimages.configure`, `.get_intrinsics`,
 `.get_frame_names` and `.get_extrinsics` are JSON, see `MultipleImagesLiveKitProtocol.h`. Video is

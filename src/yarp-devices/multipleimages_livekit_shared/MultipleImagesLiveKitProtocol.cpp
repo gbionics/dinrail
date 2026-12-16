@@ -20,7 +20,7 @@ namespace
 
 using json = nlohmann::json;
 
-constexpr std::size_t kDepthHeaderSize = 3 * sizeof(std::uint32_t);
+constexpr std::size_t kDepthHeaderSize = 3 * sizeof(std::uint32_t) + sizeof(std::uint64_t);
 constexpr std::uint64_t kMaxDepthPixels = std::uint64_t{1} << 24;
 
 json toJson(const Stamp& stamp)
@@ -126,6 +126,17 @@ std::uint32_t getU32(const std::uint8_t* in)
            | (static_cast<std::uint32_t>(in[2]) << 16) | (static_cast<std::uint32_t>(in[3]) << 24);
 }
 
+void putU64(std::vector<std::uint8_t>& out, std::uint64_t value)
+{
+    putU32(out, static_cast<std::uint32_t>(value & 0xFFFFFFFFU));
+    putU32(out, static_cast<std::uint32_t>(value >> 32));
+}
+
+std::uint64_t getU64(const std::uint8_t* in)
+{
+    return std::uint64_t{getU32(in)} | (std::uint64_t{getU32(in + 4)} << 32);
+}
+
 } // namespace
 
 std::string videoTrackName(const std::string& clientIdentity, const std::string& imageName)
@@ -146,11 +157,6 @@ std::optional<int> peekVersion(const std::string& payload)
 std::string depthTrackName(const std::string& clientIdentity, const std::string& imageName)
 {
     return clientIdentity + "/" + imageName + "/depth";
-}
-
-std::string stampTrackName(const std::string& clientIdentity)
-{
-    return clientIdentity + "/stamps";
 }
 
 std::string encode(const ConfigureRequest& request)
@@ -214,7 +220,7 @@ std::string encode(const ConfigureReply& reply)
     return json{{"version", kProtocolVersion},
                 {"status", static_cast<int>(reply.status)},
                 {"message", reply.message},
-                {"stamp_track", reply.stampTrack},
+                {"fps", reply.fps},
                 {"images", images}}
         .dump();
 }
@@ -231,12 +237,12 @@ bool decode(const std::string& payload, ConfigureReply& reply)
         decoded.message = get<std::string>(j, "message").value_or("");
         if (decoded.status == StatusCode::Ok)
         {
-            const auto stampTrack = get<std::string>(j, "stamp_track");
-            if (!stampTrack || !j.contains("images") || !j["images"].is_array())
+            const auto fps = get<double>(j, "fps");
+            if (!fps || !j.contains("images") || !j["images"].is_array())
             {
                 return false;
             }
-            decoded.stampTrack = *stampTrack;
+            decoded.fps = *fps;
             for (const json& entry : j["images"])
             {
                 ImageStream image;
@@ -258,45 +264,6 @@ bool decode(const std::string& payload, ConfigureReply& reply)
             }
         }
         reply = std::move(decoded);
-        return true;
-    });
-}
-
-std::string encode(const StampMessage& message)
-{
-    json images = json::array();
-    for (const StampMessage::Image& image : message.images)
-    {
-        images.push_back(
-            {{"name", image.name}, {"frame_id", image.frameId}, {"stamp", toJson(image.stamp)}});
-    }
-    return json{{"set", toJson(message.setStamp)}, {"images", images}}.dump();
-}
-
-bool decode(const std::string& payload, StampMessage& message)
-{
-    return parse(payload, [&](const json& j) {
-        StampMessage decoded;
-        if (!j.contains("set") || !fromJson(j["set"], decoded.setStamp) || !j.contains("images")
-            || !j["images"].is_array())
-        {
-            return false;
-        }
-        for (const json& entry : j["images"])
-        {
-            StampMessage::Image image;
-            const auto name = get<std::string>(entry, "name");
-            const auto frameId = get<std::uint32_t>(entry, "frame_id");
-            if (!name || !frameId || !entry.contains("stamp")
-                || !fromJson(entry["stamp"], image.stamp))
-            {
-                return false;
-            }
-            image.name = *name;
-            image.frameId = *frameId;
-            decoded.images.push_back(std::move(image));
-        }
-        message = std::move(decoded);
         return true;
     });
 }
@@ -559,7 +526,7 @@ std::int32_t unzigzag(std::uint32_t value)
 // The pixels are compressed with RVL (Wilson, "Fast Lossless Depth Image Compression", 2017): runs
 // of pixels without a measurement (zero) alternate with runs of pixels with a measurement, that
 // are coded as the difference from the previous one.
-std::vector<std::uint8_t> encodeDepthFrame(std::uint32_t frameId, const cv::Mat& depth)
+std::vector<std::uint8_t> encodeDepthFrame(const Stamp& stamp, const cv::Mat& depth)
 {
     std::vector<std::uint8_t> payload;
     if (depth.type() != CV_16UC1 || depth.empty())
@@ -569,7 +536,8 @@ std::vector<std::uint8_t> encodeDepthFrame(std::uint32_t frameId, const cv::Mat&
     const int width = depth.cols;
     const int height = depth.rows;
     payload.reserve(kDepthHeaderSize + static_cast<std::size_t>(width) * height / 2);
-    putU32(payload, frameId);
+    putU32(payload, static_cast<std::uint32_t>(stamp.sequenceNumber));
+    putU64(payload, stampTimeUs(stamp));
     putU32(payload, static_cast<std::uint32_t>(width));
     putU32(payload, static_cast<std::uint32_t>(height));
 
@@ -606,7 +574,7 @@ std::vector<std::uint8_t> encodeDepthFrame(std::uint32_t frameId, const cv::Mat&
 }
 
 bool decodeDepthFrame(const std::vector<std::uint8_t>& payload,
-                      std::uint32_t& frameId,
+                      Stamp& stamp,
                       cv::Mat& depth,
                       const cv::Size& expectedSize)
 {
@@ -614,9 +582,15 @@ bool decodeDepthFrame(const std::vector<std::uint8_t>& payload,
     {
         return false;
     }
-    const std::uint32_t id = getU32(payload.data());
-    const std::uint32_t width = getU32(payload.data() + 4);
-    const std::uint32_t height = getU32(payload.data() + 8);
+    const std::uint32_t sequenceNumber = getU32(payload.data());
+    const std::uint64_t timeUs = getU64(payload.data() + 4);
+    const std::uint32_t width = getU32(payload.data() + 12);
+    const std::uint32_t height = getU32(payload.data() + 16);
+    // Far beyond any real time, and small enough to be converted to nanoseconds
+    if (timeUs > (std::uint64_t{1} << 53))
+    {
+        return false;
+    }
     const std::uint64_t pixels = std::uint64_t{width} * height;
     if (width == 0 || height == 0 || pixels > kMaxDepthPixels)
     {
@@ -664,7 +638,7 @@ bool decodeDepthFrame(const std::vector<std::uint8_t>& payload,
         }
     }
     depth = std::move(decoded);
-    frameId = id;
+    stamp = stampFromWire(static_cast<std::int32_t>(sequenceNumber), timeUs);
     return true;
 }
 

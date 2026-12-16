@@ -23,11 +23,6 @@ YARP_LOG_COMPONENT(MULTIPLEIMAGES_NWS, "dinrail.devices.dr_multipleimages_nws_li
 using namespace dinrail::livekit_transport;
 using namespace dinrail::multipleimages_livekit;
 
-std::uint64_t toMicroseconds(const dinrail::Stamp& stamp)
-{
-    return stamp.time.count() < 0 ? 0 : static_cast<std::uint64_t>(stamp.time.count() / 1000);
-}
-
 // Map the depth between min and max (the near values are warm) to colors, with the pixels without a
 // measurement in black. The output is a BGR image.
 void renderDepth(const cv::Mat& depth, double min, double max, cv::Mat& gray, cv::Mat& color)
@@ -265,8 +260,6 @@ void DinRailMultipleImagesNWSLiveKit::publishToClient(Client& client,
     const auto tolerance = std::chrono::round<std::chrono::nanoseconds>(
         std::chrono::duration<double>(m_period / 2.0));
 
-    StampMessage message;
-    message.setStamp = m_data.stamp;
     if (client.lastSent && now - *client.lastSent < client.interval - tolerance)
     {
         return;
@@ -290,13 +283,11 @@ void DinRailMultipleImagesNWSLiveKit::publishToClient(Client& client,
             continue;
         }
 
+        // The stamp travels with the image, so they cannot be separated.
         const dinrail::Stamp stamp = sample->second.status ? m_data.stamp : sample->second.stamp;
-        const std::uint32_t frameId = image.nextFrameId++;
-        bool sent = false;
         if (image.sentAsData())
         {
-            sent = image.depth->push(encodeDepthFrame(frameId, image.resized),
-                                     toMicroseconds(stamp));
+            image.depth->push(encodeDepthFrame(stamp, image.resized), stampTimeUs(stamp));
         } else
         {
             if (image.colormap)
@@ -310,21 +301,11 @@ void DinRailMultipleImagesNWSLiveKit::publishToClient(Client& client,
                              image.format == dinrail::ImageFormat::BGR8 ? cv::COLOR_BGR2RGBA
                                                                         : cv::COLOR_BGRA2RGBA);
             }
-            sent = image.video->pushFrame(image.rgba.data,
-                                          image.rgba.cols,
-                                          image.rgba.rows,
-                                          {frameId, toMicroseconds(stamp)});
+            image.video->pushFrame(image.rgba.data,
+                                   image.rgba.cols,
+                                   image.rgba.rows,
+                                   {stamp.sequenceNumber, stampTimeUs(stamp)});
         }
-        if (sent)
-        {
-            message.images.push_back({image.name, frameId, stamp});
-        }
-    }
-
-    if (!message.images.empty())
-    {
-        const std::string payload = encode(message);
-        client.stamps->push({payload.begin(), payload.end()}, toMicroseconds(message.setStamp));
     }
 }
 
@@ -400,12 +381,6 @@ void DinRailMultipleImagesNWSLiveKit::publishClient(const std::string& identity,
             published = videos[i] != nullptr;
         }
     }
-    std::unique_ptr<IDataTrackPublisher> stamps;
-    if (published)
-    {
-        stamps = room->publishDataTrack(stampTrackName(identity));
-        published = stamps != nullptr;
-    }
 
     if (!published)
     {
@@ -431,7 +406,6 @@ void DinRailMultipleImagesNWSLiveKit::publishClient(const std::string& identity,
             client->second.images[i].video = std::move(videos[i]);
             client->second.images[i].depth = std::move(depths[i]);
         }
-        client->second.stamps = std::move(stamps);
         client->second.ready = true;
     }
     yCInfo(MULTIPLEIMAGES_NWS) << "Streaming" << specs.size() << "images to" << identity;
@@ -688,7 +662,7 @@ std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& 
                                 image.sentAsData() ? depthTrackName(caller, image.name)
                                                    : videoTrackName(caller, image.name)});
     }
-    reply.stampTrack = stampTrackName(caller);
+    reply.fps = client.fps;
 
     std::shared_ptr<Client> replaced;
     if (auto previous = m_clients.extract(caller))

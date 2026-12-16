@@ -12,6 +12,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
+#include <functional>
 
 namespace
 {
@@ -22,16 +23,8 @@ using namespace dinrail::multipleimages_livekit;
 
 constexpr auto kRpcTimeout = std::chrono::milliseconds(2000);
 constexpr auto kConfigurationRetryPeriod = std::chrono::milliseconds(1000);
-// Frames and stamps that arrive without their counterpart are kept for a few cycles only.
-constexpr std::size_t kMaxPendingEntries = 8;
-
-template <class Map> void trim(Map& map)
-{
-    while (map.size() > kMaxPendingEntries)
-    {
-        map.erase(map.begin());
-    }
-}
+// Number of frames of each image that are kept, to find the ones that were sent together.
+constexpr std::size_t kHistorySize = 8;
 
 } // namespace
 
@@ -204,10 +197,6 @@ bool DinRailMultipleImagesNWCLiveKit::open(yarp::os::Searchable& config)
                                 onDepthFrame(name, payload);
                             });
     }
-    room->subscribeData(m_serverIdentity,
-                        stampTrackName(identity),
-                        [this](const std::vector<std::uint8_t>& payload,
-                               std::optional<std::uint64_t>) { onStampMessage(payload); });
 
     if (const dinrail::Status status = configureStreams(); !status.ok())
     {
@@ -253,7 +242,6 @@ bool DinRailMultipleImagesNWCLiveKit::close()
 
     std::lock_guard<std::mutex> lock(m_mutex);
     m_images.clear();
-    m_pendingSets.clear();
     return true;
 }
 
@@ -346,8 +334,7 @@ dinrail::Status DinRailMultipleImagesNWCLiveKit::configureStreams()
             return dinrail::Status(dinrail::StatusCode::DataLoss);
         }
     }
-    // The server restarts the frame ids, so anything received before is not comparable.
-    m_pendingSets.clear();
+    // The server restarts its stamps, so anything received before is not comparable.
     for (const ImageStream& stream : reply.images)
     {
         ImageState& state = m_images[stream.name];
@@ -355,6 +342,9 @@ dinrail::Status DinRailMultipleImagesNWCLiveKit::configureStreams()
         state.stream = stream;
         state.streamKnown = true;
     }
+    m_maxLag = reply.fps > 0.0 ? std::chrono::round<std::chrono::nanoseconds>(
+                                     std::chrono::duration<double>(1.5 / reply.fps))
+                               : std::chrono::nanoseconds::zero();
     m_configured = true;
     return dinrail::OkStatus();
 }
@@ -387,7 +377,7 @@ void DinRailMultipleImagesNWCLiveKit::onVideoFrame(const std::string& name,
                  frame,
                  state.stream.format == dinrail::ImageFormat::BGR8 ? cv::COLOR_RGBA2BGR
                                                                    : cv::COLOR_RGBA2BGRA);
-    storeFrame(state, metadata->frameId, std::move(frame));
+    storeFrame(state, stampFromWire(metadata->sequenceNumber, metadata->timeUs), std::move(frame));
 }
 
 void DinRailMultipleImagesNWCLiveKit::onDepthFrame(const std::string& name,
@@ -405,9 +395,9 @@ void DinRailMultipleImagesNWCLiveKit::onDepthFrame(const std::string& name,
         expectedSize = {it->second.stream.width, it->second.stream.height};
     }
 
-    std::uint32_t frameId{0};
+    dinrail::Stamp stamp;
     cv::Mat frame;
-    if (!decodeDepthFrame(payload, frameId, frame, expectedSize))
+    if (!decodeDepthFrame(payload, stamp, frame, expectedSize))
     {
         yCWarning(MULTIPLEIMAGES_NWC) << "Dropped a malformed depth frame of" << name;
         return;
@@ -421,83 +411,31 @@ void DinRailMultipleImagesNWCLiveKit::onDepthFrame(const std::string& name,
     }
     if (frame.cols != it->second.stream.width || frame.rows != it->second.stream.height)
     {
-        yCWarning(MULTIPLEIMAGES_NWC)
-            << "Dropped a depth frame of" << name << "with an unexpected size";
         return;
     }
-    storeFrame(it->second, frameId, std::move(frame));
-}
-
-void DinRailMultipleImagesNWCLiveKit::onStampMessage(const std::vector<std::uint8_t>& payload)
-{
-    StampMessage message;
-    if (!decode(std::string(payload.begin(), payload.end()), message))
-    {
-        yCWarning(MULTIPLEIMAGES_NWC) << "Dropped a malformed stamp message";
-        return;
-    }
-
-    std::lock_guard<std::mutex> lock(m_mutex);
-    m_pendingSets.push_back(std::move(message));
-    while (m_pendingSets.size() > kMaxPendingEntries)
-    {
-        m_pendingSets.pop_front();
-    }
-    commitSets();
+    storeFrame(it->second, stamp, std::move(frame));
 }
 
 void DinRailMultipleImagesNWCLiveKit::storeFrame(ImageState& state,
-                                                 std::uint32_t frameId,
+                                                 const dinrail::Stamp& stamp,
                                                  cv::Mat&& frame)
 {
-    state.frames[frameId] = std::move(frame);
-    trim(state.frames);
-    commitSets();
-}
-
-// The images sent together are published as a whole, once all of them were received, because
-// they travel on different tracks and so they do not arrive at the same time.
-void DinRailMultipleImagesNWCLiveKit::commitSets()
-{
-    for (auto set = m_pendingSets.rbegin(); set != m_pendingSets.rend(); ++set)
+    // The frames can arrive out of order, so the history is sorted by stamp. A frame that is sent
+    // again replaces the previous one.
+    auto position
+        = std::find_if(state.history.begin(), state.history.end(), [&](const ReceivedFrame& other) {
+              return other.stamp.time >= stamp.time;
+          });
+    if (position != state.history.end() && position->stamp.time == stamp.time
+        && position->stamp.sequenceNumber == stamp.sequenceNumber)
     {
-        const bool complete = std::all_of(set->images.begin(),
-                                          set->images.end(),
-                                          [this](const StampMessage::Image& image) {
-                                              const auto state = m_images.find(image.name);
-                                              return state == m_images.end()
-                                                     || state->second.frames.count(image.frameId)
-                                                            > 0;
-                                          });
-        if (!complete)
-        {
-            continue;
-        }
-
-        for (const StampMessage::Image& image : set->images)
-        {
-            const auto it = m_images.find(image.name);
-            if (it == m_images.end())
-            {
-                continue;
-            }
-            ImageState& state = it->second;
-            const bool newer = !state.hasLatest
-                               || static_cast<std::int32_t>(image.frameId - state.latestFrameId)
-                                      > 0;
-            if (newer)
-            {
-                state.latest = std::move(state.frames.at(image.frameId));
-                state.latestStamp = image.stamp;
-                state.latestFrameId = image.frameId;
-                state.hasLatest = true;
-            }
-            // Whatever is not newer than the committed frame will not be used anymore.
-            state.frames.erase(state.frames.begin(), state.frames.upper_bound(image.frameId));
-        }
-        // The sets that are older than the committed one are dropped.
-        m_pendingSets.erase(m_pendingSets.begin(), set.base());
+        position->image = std::move(frame);
         return;
+    }
+    state.history.insert(position, ReceivedFrame{stamp, std::move(frame)});
+    if (state.history.size() > kHistorySize)
+    {
+        state.history.pop_front();
     }
 }
 
@@ -519,13 +457,73 @@ dinrail::Status DinRailMultipleImagesNWCLiveKit::getImages(dinrail::MultipleImag
         return dinrail::Status(dinrail::StatusCode::Unavailable);
     }
 
-    // The stamp of the set is the one of the most recent image.
-    const dinrail::Stamp* setStamp = nullptr;
+    // Each image is taken from the most recent set of frames that are synchronized, that is within
+    // the tolerance of each other, as the images that were sent together do not arrive together.
+    // A set that is too old is not used: then the most recent frame of each image is returned, and
+    // the ones that are not synchronized with the others are reported as such.
+    std::unordered_map<std::string, const ReceivedFrame*> chosen;
+    std::chrono::nanoseconds newest{std::chrono::nanoseconds::min()};
+    std::vector<std::chrono::nanoseconds> candidates;
+    bool anyMissing = false;
     for (const auto& [name, state] : m_images)
     {
-        if (state.hasLatest && (setStamp == nullptr || state.latestStamp.time > setStamp->time))
+        anyMissing = anyMissing || state.history.empty();
+        for (const ReceivedFrame& frame : state.history)
         {
-            setStamp = &state.latestStamp;
+            newest = std::max(newest, frame.stamp.time);
+            candidates.push_back(frame.stamp.time);
+        }
+    }
+    if (!anyMissing)
+    {
+        std::sort(candidates.begin(), candidates.end(), std::greater<>());
+        candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+        for (const std::chrono::nanoseconds time : candidates)
+        {
+            if (newest - time > m_maxLag)
+            {
+                break;
+            }
+            std::unordered_map<std::string, const ReceivedFrame*> set;
+            for (const auto& [name, state] : m_images)
+            {
+                // The newest frame that is not after the candidate
+                const auto frame = std::find_if(state.history.rbegin(),
+                                                state.history.rend(),
+                                                [&](const ReceivedFrame& other) {
+                                                    return other.stamp.time <= time;
+                                                });
+                if (frame == state.history.rend() || time - frame->stamp.time > m_syncTolerance)
+                {
+                    break;
+                }
+                set[name] = &*frame;
+            }
+            if (set.size() == m_images.size())
+            {
+                chosen = std::move(set);
+                break;
+            }
+        }
+    }
+    if (chosen.empty())
+    {
+        for (const auto& [name, state] : m_images)
+        {
+            if (!state.history.empty())
+            {
+                chosen[name] = &state.history.back();
+            }
+        }
+    }
+
+    // The stamp of the set is the one of the most recent image.
+    const dinrail::Stamp* setStamp = nullptr;
+    for (const auto& [name, frame] : chosen)
+    {
+        if (setStamp == nullptr || frame->stamp.time > setStamp->time)
+        {
+            setStamp = &frame->stamp;
         }
     }
     if (setStamp != nullptr)
@@ -538,17 +536,17 @@ dinrail::Status DinRailMultipleImagesNWCLiveKit::getImages(dinrail::MultipleImag
     });
     for (const ImageRequest& request : m_requests)
     {
-        const ImageState& state = m_images.at(request.name);
         dinrail::ImageSample& sample = data.images[request.name];
-        if (!state.hasLatest)
+        const auto frame = chosen.find(request.name);
+        if (frame == chosen.end())
         {
             sample.status = dinrail::ImageState::MISSING;
             continue;
         }
-        state.latest.copyTo(sample.image);
-        const auto difference = state.latestStamp.time > setStamp->time
-                                    ? state.latestStamp.time - setStamp->time
-                                    : setStamp->time - state.latestStamp.time;
+        frame->second->image.copyTo(sample.image);
+        const auto difference = frame->second->stamp.time > setStamp->time
+                                    ? frame->second->stamp.time - setStamp->time
+                                    : setStamp->time - frame->second->stamp.time;
         if (difference <= m_syncTolerance)
         {
             sample.status = dinrail::ImageState::VALID;
@@ -556,7 +554,7 @@ dinrail::Status DinRailMultipleImagesNWCLiveKit::getImages(dinrail::MultipleImag
         } else
         {
             sample.status = dinrail::ImageState::NOT_SYNCHRONIZED;
-            sample.stamp = state.latestStamp;
+            sample.stamp = frame->second->stamp;
         }
     }
     return dinrail::OkStatus();

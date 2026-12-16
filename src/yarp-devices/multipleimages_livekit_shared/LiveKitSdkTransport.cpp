@@ -71,9 +71,10 @@ public:
                                       livekit::VideoBufferType::RGBA,
                                       std::vector<std::uint8_t>(rgba, rgba + size));
             livekit::VideoCaptureOptions options;
-            options.metadata = livekit::VideoFrameMetadata{metadata.userTimestampUs,
-                                                           metadata.frameId,
-                                                           std::nullopt};
+            options.metadata
+                = livekit::VideoFrameMetadata{metadata.timeUs,
+                                              static_cast<std::uint32_t>(metadata.sequenceNumber),
+                                              std::nullopt};
             m_source->captureFrame(frame, options);
         } catch (const std::exception& e)
         {
@@ -204,6 +205,9 @@ public:
             options.video_encoding = livekit::VideoEncodingOptions{};
             options.video_encoding->max_framerate = maxFramerate;
             options.frame_metadata_features = livekit::FrameMetadataFeatures{true, true, false};
+            // The clients expect the requested size: the encoder must not lower the resolution
+            // when the bandwidth estimation is still low.
+            options.degradation_preference = livekit::DegradationPreference::MaintainResolution;
             participant->publishTrack(track, options);
             return std::make_unique<SdkVideoTrackPublisher>(std::move(source),
                                                             std::move(track),
@@ -307,7 +311,7 @@ public:
                 std::optional<FrameMetadata> metadata;
                 if (event.metadata && event.metadata->frame_id && event.metadata->user_timestamp_us)
                 {
-                    metadata = FrameMetadata{*event.metadata->frame_id,
+                    metadata = FrameMetadata{static_cast<std::int32_t>(*event.metadata->frame_id),
                                              *event.metadata->user_timestamp_us};
                 }
                 if (event.frame.type() == livekit::VideoBufferType::RGBA)
