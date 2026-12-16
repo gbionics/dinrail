@@ -1,0 +1,342 @@
+"use strict";
+
+// Web viewer of dr_multipleimages_web_viewer. The images are received from LiveKit (WebRTC). The
+// browser asks the images, size and rate that it wants to the device with its RPC, and it
+// subscribes only to the tracks that the device publishes for it.
+
+const CONFIGURE_METHOD = "dinrail.multipleimages.configure";
+const PROTOCOL_VERSION = 1;
+const POLL_PERIOD_MS = 1000;
+const RECONNECT_PERIOD_MS = 3000;
+
+const elements = {
+  cameras: document.getElementById("cameras"),
+  status: document.getElementById("status"),
+  message: document.getElementById("message"),
+  fps: document.getElementById("fps"),
+  width: document.getElementById("width"),
+};
+
+const cameras = new Map(); // image name -> camera card
+let session = null;
+let room = null;
+let maxFps = 30;
+let lastRequestKey = null;
+let requestBusy = false;
+let requestPending = false;
+
+function setStatus(text, kind) {
+  elements.status.textContent = text;
+  elements.status.className = "status" + (kind ? " " + kind : "");
+}
+
+function setMessage(text) {
+  elements.message.textContent = text || "";
+}
+
+// Options of the URL: ?images=rgb,depth&fps=10&width=640&depth_min=300&depth_max=3000
+const urlParams = new URLSearchParams(window.location.search);
+const urlImages = urlParams.has("images")
+  ? new Set(urlParams.get("images").split(",").filter(Boolean))
+  : null;
+
+function selectValue(select, value) {
+  if (value === null) return;
+  if (![...select.options].some((option) => option.value === value)) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = select === elements.fps ? value + " fps" : value + " px";
+    select.add(option);
+  }
+  select.value = value;
+}
+selectValue(elements.fps, urlParams.get("fps"));
+selectValue(elements.width, urlParams.get("width"));
+
+function urlNumber(name, fallback) {
+  const value = Number(urlParams.get(name));
+  return urlParams.has(name) && Number.isFinite(value) ? value : fallback;
+}
+
+function createCamera(name) {
+  const section = document.createElement("section");
+  section.className = "camera";
+
+  const header = document.createElement("header");
+  const title = document.createElement("h2");
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.checked = urlImages === null || urlImages.has(name);
+  const label = document.createElement("span");
+  label.textContent = name;
+  const state = document.createElement("span");
+  const format = document.createElement("span");
+  format.className = "badge";
+  title.append(checkbox, label, state, format);
+  header.append(title);
+
+  const view = document.createElement("div");
+  view.className = "view";
+  const placeholder = document.createElement("span");
+  placeholder.className = "placeholder";
+  view.append(placeholder);
+
+  const info = document.createElement("div");
+  info.className = "info";
+  const stamp = document.createElement("span");
+  const rate = document.createElement("span");
+  info.append(stamp, rate);
+
+  section.append(header, view, info);
+  elements.cameras.append(section);
+
+  const camera = {
+    name,
+    section,
+    checkbox,
+    state,
+    format,
+    view,
+    placeholder,
+    stamp,
+    rate,
+    track: null,
+    description: null,
+  };
+  checkbox.addEventListener("change", () => {
+    if (!checkbox.checked) showPlaceholder(camera, "Off");
+    syncStream();
+  });
+  cameras.set(name, camera);
+  return camera;
+}
+
+function showPlaceholder(camera, text) {
+  camera.track = null;
+  camera.rate.textContent = "";
+  camera.placeholder.textContent = text;
+  camera.view.replaceChildren(camera.placeholder);
+}
+
+function updateCamera(camera, description) {
+  const previous = camera.description;
+  camera.description = description;
+  camera.state.className = "badge " + description.state;
+  camera.state.textContent = description.state.replace("_", " ");
+  camera.format.textContent = description.format + " " + description.width + "x" + description.height;
+  camera.stamp.textContent = "stamp " + (description.stamp_ns / 1e9).toFixed(3) + " s";
+  if (!camera.track && (previous === null || previous.state !== description.state)) {
+    showPlaceholder(
+      camera,
+      !camera.checkbox.checked
+        ? "Off"
+        : description.state === "missing"
+          ? "Not available"
+          : "Waiting for the images..."
+    );
+  }
+}
+
+async function poll() {
+  try {
+    const response = await fetch("/api/images", { cache: "no-store" });
+    const data = await response.json();
+    maxFps = data.max_fps || maxFps;
+    for (const image of data.images) {
+      updateCamera(cameras.get(image.name) || createCamera(image.name), image);
+    }
+    if (!data.attached) {
+      setMessage("No camera is attached to the viewer.");
+    } else if (data.images.length === 0) {
+      setMessage("The camera has no images.");
+    } else if (elements.message.textContent.startsWith("No camera")) {
+      setMessage("");
+    }
+    syncStream();
+  } catch (error) {
+    setMessage("Cannot reach the viewer: " + error.message);
+  }
+}
+
+// The request that describes the images that the browser wants to receive
+function buildRequest() {
+  const fps = Math.min(Number(elements.fps.value), maxFps);
+  const maxWidth = Number(elements.width.value);
+  const depthMin = urlNumber("depth_min", session.depth_min);
+  const depthMax = urlNumber("depth_max", session.depth_max);
+  const images = [];
+  for (const camera of cameras.values()) {
+    const description = camera.description;
+    if (!camera.checkbox.checked || !description || description.state === "missing") continue;
+    const image = { name: camera.name, width: 0, height: 0, fps };
+    if (maxWidth > 0 && description.width > maxWidth) {
+      image.width = maxWidth;
+      image.height = Math.max(1, Math.round((maxWidth * description.height) / description.width));
+    }
+    if (description.format === "depth16") {
+      image.render = "colormap";
+      image.range_min = depthMin;
+      image.range_max = depthMax;
+    }
+    images.push(image);
+  }
+  return { version: PROTOCOL_VERSION, images };
+}
+
+async function syncStream() {
+  if (!room || !session || room.state !== "connected") return;
+  const request = buildRequest();
+  const key = JSON.stringify(request);
+  if (key === lastRequestKey) return;
+  if (lastRequestKey === null && request.images.length === 0) {
+    lastRequestKey = key;
+    return;
+  }
+  if (requestBusy) {
+    requestPending = true;
+    return;
+  }
+
+  requestBusy = true;
+  try {
+    const payload = await room.localParticipant.performRpc({
+      destinationIdentity: session.server_identity,
+      method: CONFIGURE_METHOD,
+      payload: key,
+      responseTimeout: 10000,
+    });
+    const reply = JSON.parse(payload);
+    if (reply.status === 0) {
+      lastRequestKey = key;
+      setMessage("");
+      subscribeToMyTracks();
+    } else {
+      lastRequestKey = null;
+      setMessage("The robot rejected the request: " + (reply.message || "error " + reply.status));
+    }
+  } catch (error) {
+    lastRequestKey = null;
+    setMessage("Cannot configure the images: " + (error.message || error));
+  } finally {
+    requestBusy = false;
+    if (requestPending) {
+      requestPending = false;
+      syncStream();
+    }
+  }
+}
+
+// The tracks of this browser are named "<identity of the browser>/<name of the image>"
+function imageNameOf(publication) {
+  const prefix = session.identity + "/";
+  return publication.trackName.startsWith(prefix) ? publication.trackName.slice(prefix.length) : null;
+}
+
+function subscribeIfMine(publication, participant) {
+  if (!participant || participant.identity !== session.server_identity) return;
+  if (publication.kind !== LivekitClient.Track.Kind.Video || imageNameOf(publication) === null) return;
+  if (!publication.isSubscribed) publication.setSubscribed(true);
+}
+
+function subscribeToMyTracks() {
+  for (const participant of room.remoteParticipants.values()) {
+    for (const publication of participant.trackPublications.values()) {
+      subscribeIfMine(publication, participant);
+    }
+  }
+}
+
+function showRate(camera, video) {
+  let frames = 0;
+  let last = performance.now();
+  const tick = (now) => {
+    if (camera.track === null || camera.view.firstChild !== video) return;
+    frames += 1;
+    if (now - last >= 1000) {
+      camera.rate.textContent =
+        video.videoWidth + "x" + video.videoHeight + " @ " + ((frames * 1000) / (now - last)).toFixed(0) + " fps";
+      frames = 0;
+      last = now;
+    }
+    video.requestVideoFrameCallback(tick);
+  };
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(tick);
+}
+
+function onTrackSubscribed(track, publication, participant) {
+  if (participant.identity !== session.server_identity || track.kind !== "video") return;
+  const name = imageNameOf(publication);
+  const camera = name === null ? undefined : cameras.get(name);
+  if (!camera) return;
+  const video = track.attach();
+  video.autoplay = true;
+  video.muted = true;
+  video.playsInline = true;
+  camera.track = track;
+  camera.view.replaceChildren(video);
+  showRate(camera, video);
+}
+
+function onTrackUnsubscribed(track, publication) {
+  track.detach();
+  const name = imageNameOf(publication);
+  const camera = name === null ? undefined : cameras.get(name);
+  // The new track of an image can be subscribed before the old one is unsubscribed
+  if (camera && camera.track === track) {
+    showPlaceholder(camera, camera.checkbox.checked ? "Waiting for the images..." : "Off");
+  }
+}
+
+async function connect() {
+  setStatus("Connecting...");
+  try {
+    const response = await fetch("/api/session", { method: "POST", cache: "no-store" });
+    if (!response.ok) throw new Error("Cannot create the session");
+    session = await response.json();
+
+    room = new LivekitClient.Room();
+    room.on(LivekitClient.RoomEvent.TrackPublished, subscribeIfMine);
+    room.on(LivekitClient.RoomEvent.TrackSubscribed, onTrackSubscribed);
+    room.on(LivekitClient.RoomEvent.TrackUnsubscribed, onTrackUnsubscribed);
+    room.on(LivekitClient.RoomEvent.Reconnecting, () => setStatus("Reconnecting...", "error"));
+    room.on(LivekitClient.RoomEvent.Reconnected, () => {
+      setStatus("Connected", "ok");
+      lastRequestKey = null;
+      syncStream();
+    });
+    room.on(LivekitClient.RoomEvent.Disconnected, () => {
+      setStatus("Disconnected", "error");
+      for (const camera of cameras.values()) showPlaceholder(camera, "Disconnected");
+      room = null;
+      lastRequestKey = null;
+      setTimeout(connect, RECONNECT_PERIOD_MS);
+    });
+
+    // Nothing is received until this browser asks for it with its request
+    await room.connect(session.server_url, session.participant_token, { autoSubscribe: false });
+    setStatus("Connected", "ok");
+    lastRequestKey = null;
+    syncStream();
+  } catch (error) {
+    setStatus("Cannot connect", "error");
+    setMessage(
+      "Cannot connect to the LiveKit server" +
+        (session ? " at " + session.server_url : "") +
+        ": " +
+        (error.message || error)
+    );
+    room = null;
+    setTimeout(connect, RECONNECT_PERIOD_MS);
+  }
+}
+
+if (typeof LivekitClient === "undefined") {
+  setStatus("Error", "error");
+  setMessage("The LiveKit client library was not loaded.");
+} else {
+  elements.fps.addEventListener("change", syncStream);
+  elements.width.addEventListener("change", syncStream);
+  poll();
+  setInterval(poll, POLL_PERIOD_MS);
+  connect();
+}

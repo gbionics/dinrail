@@ -1,0 +1,132 @@
+:root {
+  color-scheme: dark;
+}
+
+body {
+  background: #141414;
+  color: #eeeeee;
+  font-family: system-ui, sans-serif;
+  margin: 24px;
+}
+
+header {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+h1 {
+  font-size: 22px;
+  margin: 0;
+}
+
+.controls {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+select {
+  background: #222222;
+  border: 1px solid #444444;
+  border-radius: 4px;
+  color: inherit;
+  padding: 3px 6px;
+}
+
+.status {
+  background: #333333;
+  border-radius: 10px;
+  font-size: 13px;
+  padding: 3px 10px;
+}
+
+.status.ok {
+  background: #1f5e2e;
+}
+
+.status.error {
+  background: #7a2121;
+}
+
+.message {
+  color: #f0b44c;
+  min-height: 1.2em;
+}
+
+#cameras {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+}
+
+.camera {
+  background: #222222;
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.camera header {
+  margin-bottom: 8px;
+}
+
+.camera h2 {
+  align-items: center;
+  display: flex;
+  font-size: 15px;
+  gap: 8px;
+  margin: 0;
+}
+
+.badge {
+  border-radius: 4px;
+  font-size: 11px;
+  padding: 1px 6px;
+  text-transform: uppercase;
+}
+
+.badge.valid {
+  background: #1f5e2e;
+}
+
+.badge.not_synchronized {
+  background: #7a5a14;
+}
+
+.badge.missing {
+  background: #7a2121;
+}
+
+.view {
+  align-items: center;
+  aspect-ratio: 4 / 3;
+  background: black;
+  border-radius: 4px;
+  display: flex;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.view video {
+  display: block;
+  height: 100%;
+  object-fit: contain;
+  width: 100%;
+}
+
+.view .placeholder {
+  color: #777777;
+  font-size: 13px;
+}
+
+.info {
+  color: #aaaaaa;
+  display: flex;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  justify-content: space-between;
+  margin-top: 8px;
+}

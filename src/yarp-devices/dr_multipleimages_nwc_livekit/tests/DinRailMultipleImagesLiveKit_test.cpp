@@ -3,10 +3,10 @@
 
 #include "DinRailMultipleImagesNWCLiveKit.h"
 #include "DinRailMultipleImagesNWSLiveKit.h"
-#include "DrCameraFakeYarp.h"
 #include "ImageStreamTransform.h"
 #include "MockLiveKit.h"
 #include "MultipleImagesLiveKitProtocol.h"
+#include "SimulatedCamera.h"
 
 #include <yarp/dev/Drivers.h>
 #include <yarp/dev/PolyDriver.h>
@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <thread>
 
@@ -36,118 +37,7 @@ namespace
 constexpr int kWidth = 64;
 constexpr int kHeight = 48;
 
-// The YARP wrapper of dr_camera_fake, registered with another name to be opened in the tests
-class TestCameraYarp : public DrCameraFakeYarp
-{
-public:
-    bool open(yarp::os::Searchable& config) override
-    {
-        yarp::os::Property property;
-        property.fromString(config.toString());
-        property.put("device", "dr_camera_fake");
-        return DrCameraFakeYarp::open(property);
-    }
-};
-
-// A dr_camera_fake with an rgb and a depth image, whose images and calibration are set through
-// its simulation interface.
-class SimulatedCamera
-{
-public:
-    SimulatedCamera(int width, int height)
-        : m_width(width)
-        , m_height(height)
-    {
-        static const bool registered = [] {
-            yarp::dev::Drivers::factory().add(
-                new yarp::dev::DriverCreatorOf<TestCameraYarp>("test_dr_camera_fake", "", ""));
-            return true;
-        }();
-        (void)registered;
-
-        yarp::os::Property config;
-        config.fromString("(images (rgb (format bgr8)) (depth (format depth16)))");
-        config.put("device", "test_dr_camera_fake");
-        config.put("width", width);
-        config.put("height", height);
-        REQUIRE(m_driver.open(config));
-        TestCameraYarp* wrapper = nullptr;
-        REQUIRE(m_driver.view(wrapper));
-        REQUIRE(wrapper->device().view(m_simulation));
-        REQUIRE(m_simulation != nullptr);
-
-        dinrail::CameraIntrinsics intrinsics;
-        intrinsics.cameraMatrix = cv::Matx33d(50, 0, 32, 0, 60, 24, 0, 0, 1);
-        intrinsics.distortionModel = "plumb_bob";
-        intrinsics.distortionCoefficients = std::vector<double>{0.1, 0.01, 0.0, 0.0, 0.0};
-        REQUIRE(m_simulation->setImageIntrinsics("rgb", intrinsics).ok());
-        REQUIRE(m_simulation->setImageIntrinsics("depth", intrinsics).ok());
-        REQUIRE(
-            m_simulation->setImagesFrameNames({{"rgb", "rgb_optical"}, {"depth", "depth_optical"}})
-                .ok());
-        dinrail::ImagesExtrinsics extrinsics;
-        extrinsics.stamp = {5ns, 7};
-        extrinsics.transforms["rgb"] = cv::Matx44d::eye();
-        extrinsics.transforms["rgb"](0, 3) = 0.1;
-        extrinsics.transforms["depth"] = cv::Matx44d::eye();
-        REQUIRE(m_simulation->setImagesExtrinsics("base", extrinsics).ok());
-
-        acquire(1000ns, 0);
-    }
-
-    // Set the next images, with a color that depends on the sequence number
-    void acquire(std::chrono::nanoseconds time,
-                 int sequence,
-                 dinrail::ImageState depthState = dinrail::ImageState::VALID)
-    {
-        dinrail::MultipleImagesData data;
-        data.stamp = {time, sequence};
-
-        dinrail::ImageSample& rgb = data.images["rgb"];
-        rgb.image = cv::Mat(m_height, m_width, CV_8UC3, cv::Scalar((10 + sequence) % 200, 20, 30));
-        rgb.status = dinrail::ImageState::VALID;
-        rgb.stamp = data.stamp;
-
-        dinrail::ImageSample& depth = data.images["depth"];
-        depth.status = depthState;
-        depth.stamp = data.stamp;
-        if (depthState != dinrail::ImageState::MISSING)
-        {
-            depth.image = cv::Mat(m_height, m_width, CV_16UC1);
-            for (int row = 0; row < m_height; ++row)
-            {
-                for (int col = 0; col < m_width; ++col)
-                {
-                    // Some pixels have no measurement.
-                    depth.image.at<std::uint16_t>(row, col)
-                        = col % 5 == 0 ? 0 : static_cast<std::uint16_t>(1000 + col + 100 * row);
-                }
-            }
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_depth = depth.image.clone();
-        }
-        REQUIRE(m_simulation->setImages(data).ok());
-    }
-
-    cv::Mat depthImage()
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        return m_depth.clone();
-    }
-
-    yarp::dev::PolyDriver& driver()
-    {
-        return m_driver;
-    }
-
-private:
-    int m_width;
-    int m_height;
-    yarp::dev::PolyDriver m_driver;
-    dinrail::IMultipleImagesSimulation* m_simulation{nullptr};
-    std::mutex m_mutex;
-    cv::Mat m_depth;
-};
+using mock::SimulatedCamera;
 
 // A server with a camera, and the possibility to open clients in the same mock LiveKit room.
 class Setup
@@ -644,6 +534,143 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Streaming", "[yarp::dev]")
         CHECK(client->getImagesExtrinsics("unknown", extrinsics).code()
               == dinrail::StatusCode::NotFound);
     }
+}
+
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::BrowserLikeClient", "[yarp::dev]")
+{
+    using namespace dinrail::multipleimages_livekit;
+
+    Setup setup;
+    mock::MockRoom browser(setup.hub, "browser");
+    REQUIRE(browser.connect("", "", {}));
+
+    // A client that is not an NWC, as a browser using the RPC of the server
+    std::mutex framesMutex;
+    cv::Mat depthColors;
+    int depthFrames = 0;
+    browser.subscribeVideo("robot",
+                           "browser/depth",
+                           [&](const std::uint8_t* rgba, int width, int height, const auto&) {
+                               std::lock_guard<std::mutex> lock(framesMutex);
+                               cv::Mat(height, width, CV_8UC4, const_cast<std::uint8_t*>(rgba))
+                                   .copyTo(depthColors);
+                               ++depthFrames;
+                           });
+    const auto configure = [&](const ConfigureRequest& request) {
+        std::string response;
+        REQUIRE(browser.performRpc("robot", kConfigureMethod, encode(request), 1s, response));
+        setup.settle();
+        ConfigureReply reply;
+        REQUIRE(decode(response, reply));
+        return reply;
+    };
+
+    SECTION("A depth image can be rendered with colors")
+    {
+        ConfigureRequest request;
+        request.images = {{"depth", 0, 0, 10.0}};
+        request.images[0].render = kRenderColormap;
+        const ConfigureReply reply = configure(request);
+        REQUIRE(reply.status == dinrail::StatusCode::Ok);
+        REQUIRE(reply.images.size() == 1);
+        CHECK(reply.images[0].format == dinrail::ImageFormat::BGR8);
+        CHECK(reply.images[0].track == "browser/depth");
+        CHECK(setup.hub.trackNames()
+              == std::vector<std::string>{"browser/depth", "browser/stamps"});
+
+        setup.step(0ms);
+        std::lock_guard<std::mutex> lock(framesMutex);
+        REQUIRE(depthFrames == 1);
+        REQUIRE(depthColors.size() == cv::Size(kWidth, kHeight));
+        // The pixels without measurement are black
+        CHECK(depthColors.at<cv::Vec4b>(3, 0) == cv::Vec4b(0, 0, 0, 255));
+        // Near values are warm, far values are cold
+        const cv::Vec4b near = depthColors.at<cv::Vec4b>(0, 1);
+        const cv::Vec4b far = depthColors.at<cv::Vec4b>(40, 1);
+        CHECK(near[0] > near[2]);
+        CHECK(far[2] > far[0]);
+    }
+
+    SECTION("The depth range can be set")
+    {
+        ConfigureRequest request;
+        request.images = {{"depth", 0, 0, 10.0}};
+        request.images[0].render = kRenderColormap;
+        request.images[0].rangeMin = 0.0;
+        request.images[0].rangeMax = 1100.0;
+        REQUIRE(configure(request).status == dinrail::StatusCode::Ok);
+        setup.step(0ms);
+        std::lock_guard<std::mutex> lock(framesMutex);
+        REQUIRE(depthFrames == 1);
+        // Everything beyond the end of the range has the same color
+        const cv::Vec4b farA = depthColors.at<cv::Vec4b>(40, 1);
+        const cv::Vec4b farB = depthColors.at<cv::Vec4b>(30, 6);
+        CHECK(farA == farB);
+        CHECK(farA != cv::Vec4b(0, 0, 0, 255));
+    }
+
+    SECTION("Invalid rendering is rejected")
+    {
+        ConfigureRequest request;
+        request.images = {{"rgb", 0, 0, 10.0}};
+        request.images[0].render = kRenderColormap;
+        CHECK(configure(request).status == dinrail::StatusCode::InvalidArgument);
+
+        request.images = {{"depth", 0, 0, 10.0}};
+        request.images[0].render = "unknown";
+        CHECK(configure(request).status == dinrail::StatusCode::InvalidArgument);
+
+        request.images[0].render = kRenderColormap;
+        request.images[0].rangeMin = 500.0;
+        request.images[0].rangeMax = 100.0;
+        CHECK(configure(request).status == dinrail::StatusCode::InvalidArgument);
+        CHECK(setup.hub.trackNames().empty());
+    }
+
+    SECTION("An empty request stops the streaming")
+    {
+        ConfigureRequest request;
+        request.images = {{"depth", 0, 0, 10.0}, {"rgb", 0, 0, 10.0}};
+        request.images[0].render = kRenderColormap;
+        REQUIRE(configure(request).status == dinrail::StatusCode::Ok);
+        CHECK(setup.hub.trackNames().size() == 3);
+
+        const ConfigureReply reply = configure(ConfigureRequest{});
+        CHECK(reply.status == dinrail::StatusCode::Ok);
+        CHECK(reply.images.empty());
+        CHECK(setup.hub.trackNames().empty());
+
+        // Nothing is sent anymore, and the client can ask again
+        setup.step(0ms);
+        {
+            std::lock_guard<std::mutex> lock(framesMutex);
+            CHECK(depthFrames == 0);
+        }
+        CHECK(configure(request).status == dinrail::StatusCode::Ok);
+        CHECK(setup.hub.trackNames().size() == 3);
+    }
+}
+
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::SourceDescription", "[yarp::dev]")
+{
+    Setup setup;
+    setup.step(0ms);
+
+    const auto description = setup.server().describeSource();
+    REQUIRE(description.attached);
+    CHECK(description.maxFps == Catch::Approx(1.0 / 0.033));
+    CHECK(description.stamp.time == setup.cameraTime());
+    REQUIRE(description.images.size() == 2);
+    CHECK(description.images[0].name == "rgb");
+    CHECK(description.images[0].format == dinrail::ImageFormat::BGR8);
+    CHECK(description.images[0].width == kWidth);
+    CHECK(description.images[0].height == kHeight);
+    CHECK(description.images[0].state == dinrail::ImageState::VALID);
+    CHECK(description.images[1].name == "depth");
+    CHECK(description.images[1].format == dinrail::ImageFormat::DEPTH16);
+
+    setup.server().detach();
+    CHECK_FALSE(setup.server().describeSource().attached);
 }
 
 TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::MultipleClients", "[yarp::dev]")

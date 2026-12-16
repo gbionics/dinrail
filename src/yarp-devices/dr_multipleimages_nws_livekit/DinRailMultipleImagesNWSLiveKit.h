@@ -6,6 +6,7 @@
 
 #include "ImageStreamTransform.h"
 #include "LiveKitTransport.h"
+#include "MultipleImagesLiveKitProtocol.h"
 
 #include <dinrail/IMultipleImages.h>
 
@@ -115,6 +116,38 @@ public:
      */
     void waitForPendingJobs();
 
+    /**
+     * @brief Description of an image of the attached device.
+     */
+    struct ImageDescription
+    {
+        std::string name;
+        dinrail::ImageFormat format{dinrail::ImageFormat::BGR8};
+        int width{0};
+        int height{0};
+        dinrail::ImageState state{dinrail::ImageState::MISSING};
+        dinrail::Stamp stamp;
+    };
+
+    /**
+     * @brief Snapshot of the attached device, for example to show it in a user interface.
+     */
+    struct SourceDescription
+    {
+        bool attached{false};
+        // Highest rate that a client can request
+        double maxFps{0.0};
+        dinrail::Stamp stamp;
+        std::vector<ImageDescription> images;
+    };
+
+    /**
+     * @brief Read the images of the attached device and describe them.
+     * @return The description, with `attached` false if no device is attached or it cannot provide
+     * the images.
+     */
+    SourceDescription describeSource();
+
 private:
     struct ClientImage
     {
@@ -125,10 +158,22 @@ private:
         std::chrono::nanoseconds interval{0};
         std::optional<std::chrono::steady_clock::time_point> lastSent;
         std::uint32_t nextFrameId{1};
+        // A DEPTH16 image rendered with colors is sent as a video, with the depth range
+        bool colormap{false};
+        double rangeMin{0.0};
+        double rangeMax{0.0};
         std::unique_ptr<dinrail::livekit_transport::IVideoTrackPublisher> video;
         std::unique_ptr<dinrail::livekit_transport::IDataTrackPublisher> depth;
         cv::Mat resized;
+        cv::Mat gray;
+        cv::Mat color;
         cv::Mat rgba;
+
+        // The image is sent with a data track instead of a video track
+        bool sentAsData() const
+        {
+            return dinrail::multipleimages_livekit::usesDataTrack(format) && !colormap;
+        }
     };
 
     struct Client

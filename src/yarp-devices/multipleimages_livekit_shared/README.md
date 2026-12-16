@@ -95,6 +95,15 @@ Requests and replies of the RPC methods `dinrail.multipleimages.configure`, `.ge
 compressed by LiveKit with a lossy codec and without alpha channel, while the depth is lossless
 and not compressed, so it uses much more bandwidth: choose a small size or a low rate.
 
+The request of `configure` has two extensions that the NWC does not use, but that other clients
+(such as the web page of [dr_multipleimages_web_viewer](../dr_multipleimages_web_viewer/README.md)) do:
+
+* An image can have `"render": "colormap"`, with an optional depth range in millimetres (`range_min` and
+  `range_max`, both 0 or missing for the default 200 to 5000 mm). A DEPTH16 image is then sent as a
+  color video, in the track `<client identity>/<image name>` (the reply says `bgr8`), instead of the
+  lossless data track. It is lossy, but a browser can show it.
+* An empty list of images stops the streaming to the client, and it is accepted.
+
 The LiveKit SDK does not allow to restrict who can subscribe to the tracks of a server, so a client
 that knows the name of the tracks of another one can receive its images. Use separate rooms for
 clients that must not see each other.

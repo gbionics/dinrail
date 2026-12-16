@@ -39,6 +39,16 @@ std::uint64_t toMicroseconds(const dinrail::Stamp& stamp)
     return stamp.time.count() < 0 ? 0 : static_cast<std::uint64_t>(stamp.time.count() / 1000);
 }
 
+// Map the depth between min and max (the near values are warm) to colors, with the pixels without a
+// measurement in black. The output is a BGR image.
+void renderDepth(const cv::Mat& depth, double min, double max, cv::Mat& gray, cv::Mat& color)
+{
+    const double scale = 255.0 / (max - min);
+    depth.convertTo(gray, CV_8U, -scale, 255.0 + min * scale);
+    cv::applyColorMap(gray, color, cv::COLORMAP_TURBO);
+    color.setTo(cv::Scalar::all(0), depth == 0);
+}
+
 std::optional<dinrail::ImageFormat> formatOf(const cv::Mat& image)
 {
     for (const dinrail::ImageFormat format :
@@ -292,16 +302,23 @@ void DinRailMultipleImagesNWSLiveKit::publishToClient(Client& client,
         const dinrail::Stamp stamp = sample->second.status ? m_data.stamp : sample->second.stamp;
         const std::uint32_t frameId = image.nextFrameId++;
         bool sent = false;
-        if (usesDataTrack(image.format))
+        if (image.sentAsData())
         {
             sent = image.depth->push(encodeDepthFrame(frameId, image.resized),
                                      toMicroseconds(stamp));
         } else
         {
-            cv::cvtColor(image.resized,
-                         image.rgba,
-                         image.format == dinrail::ImageFormat::BGR8 ? cv::COLOR_BGR2RGBA
-                                                                    : cv::COLOR_BGRA2RGBA);
+            if (image.colormap)
+            {
+                renderDepth(image.resized, image.rangeMin, image.rangeMax, image.gray, image.color);
+                cv::cvtColor(image.color, image.rgba, cv::COLOR_BGR2RGBA);
+            } else
+            {
+                cv::cvtColor(image.resized,
+                             image.rgba,
+                             image.format == dinrail::ImageFormat::BGR8 ? cv::COLOR_BGR2RGBA
+                                                                        : cv::COLOR_BGRA2RGBA);
+            }
             sent = image.video->pushFrame(image.rgba.data,
                                           image.rgba.cols,
                                           image.rgba.rows,
@@ -354,7 +371,7 @@ void DinRailMultipleImagesNWSLiveKit::publishClient(const std::string& identity,
     struct TrackSpec
     {
         std::string name;
-        dinrail::ImageFormat format;
+        bool data;
         cv::Size size;
         double fps;
     };
@@ -370,7 +387,7 @@ void DinRailMultipleImagesNWSLiveKit::publishClient(const std::string& identity,
         room = m_room.get();
         for (const ClientImage& image : client->second.images)
         {
-            specs.push_back({image.name, image.format, image.transform.size(), image.fps});
+            specs.push_back({image.name, image.sentAsData(), image.transform.size(), image.fps});
         }
     }
 
@@ -379,7 +396,7 @@ void DinRailMultipleImagesNWSLiveKit::publishClient(const std::string& identity,
     bool published = true;
     for (std::size_t i = 0; i < specs.size() && published; ++i)
     {
-        if (usesDataTrack(specs[i].format))
+        if (specs[i].data)
         {
             depths[i] = room->publishDataTrack(depthTrackName(identity, specs[i].name));
             published = depths[i] != nullptr;
@@ -485,6 +502,44 @@ void DinRailMultipleImagesNWSLiveKit::waitForPendingJobs()
     m_jobsCondition.wait(lock, [this] { return m_jobs.empty() && !m_jobRunning; });
 }
 
+DinRailMultipleImagesNWSLiveKit::SourceDescription DinRailMultipleImagesNWSLiveKit::describeSource()
+{
+    SourceDescription description;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_sensor == nullptr)
+    {
+        return description;
+    }
+    std::vector<std::string> names;
+    if (!m_sensor->getImageNames(names).ok() || !m_sensor->getImages(m_data).ok())
+    {
+        return description;
+    }
+
+    description.attached = true;
+    description.maxFps = 1.0 / m_period;
+    description.stamp = m_data.stamp;
+    for (const std::string& name : names)
+    {
+        const auto sample = m_data.images.find(name);
+        ImageDescription image;
+        image.name = name;
+        if (sample != m_data.images.end())
+        {
+            image.state = sample->second.status.state();
+            image.stamp = sample->second.status ? m_data.stamp : sample->second.stamp;
+            if (const auto format = formatOf(sample->second.image))
+            {
+                image.format = *format;
+                image.width = sample->second.image.cols;
+                image.height = sample->second.image.rows;
+            }
+        }
+        description.images.push_back(std::move(image));
+    }
+    return description;
+}
+
 std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& caller,
                                                              const std::string& payload)
 {
@@ -510,7 +565,16 @@ std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& 
     }
     if (request.images.empty())
     {
-        return reject(dinrail::StatusCode::InvalidArgument, "No image was requested");
+        // An empty request stops the streaming to the client. The tracks are destroyed by the
+        // worker thread, as the SDK cannot unpublish them in the handler of an RPC.
+        std::shared_ptr<Client> removed;
+        if (auto previous = m_clients.extract(caller))
+        {
+            removed = std::make_shared<Client>(std::move(previous.mapped()));
+            yCInfo(MULTIPLEIMAGES_NWS) << "Stopped streaming to" << caller;
+        }
+        enqueueJob([removed = std::move(removed)]() mutable { removed.reset(); });
+        return encode(reply);
     }
     if (m_clients.find(caller) == m_clients.end() && m_clients.size() >= m_maxClients)
     {
@@ -570,6 +634,25 @@ std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& 
         image.name = requested.name;
         image.format = *format;
         image.transform = *transform;
+        if (!requested.render.empty())
+        {
+            if (requested.render != kRenderColormap || *format != dinrail::ImageFormat::DEPTH16)
+            {
+                return reject(dinrail::StatusCode::InvalidArgument,
+                              "The rendering of " + requested.name
+                                  + " is unknown or it is not a depth image");
+            }
+            const bool defaultRange = requested.rangeMin == 0.0 && requested.rangeMax == 0.0;
+            if (!defaultRange
+                && !(requested.rangeMin >= 0.0 && requested.rangeMax > requested.rangeMin))
+            {
+                return reject(dinrail::StatusCode::InvalidArgument,
+                              "The depth range of " + requested.name + " is not valid");
+            }
+            image.colormap = true;
+            image.rangeMin = defaultRange ? kDefaultColormapMin : requested.rangeMin;
+            image.rangeMax = defaultRange ? kDefaultColormapMax : requested.rangeMax;
+        }
         image.interval = std::chrono::round<std::chrono::nanoseconds>(
             std::chrono::duration<double>(1.0 / requested.fps));
         image.fps = requested.fps;
@@ -599,11 +682,12 @@ std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& 
     {
         const cv::Size size = image.transform.size();
         reply.images.push_back({image.name,
-                                image.format,
+                                // A depth image rendered with colors is sent as a color video
+                                image.colormap ? dinrail::ImageFormat::BGR8 : image.format,
                                 size.width,
                                 size.height,
-                                usesDataTrack(image.format) ? depthTrackName(caller, image.name)
-                                                            : videoTrackName(caller, image.name)});
+                                image.sentAsData() ? depthTrackName(caller, image.name)
+                                                   : videoTrackName(caller, image.name)});
     }
     reply.stampTrack = stampTrackName(caller);
 

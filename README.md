@@ -120,6 +120,7 @@ Furthermore, in `dinrail-yarp-devices` the following YARP-only devices are avail
 * [dr_controlboard_nwc_yarp README](src/yarp-devices/dr_controlboard_nwc_yarp/README.md) — parameters for connecting to a remote control board over the YARP network
 * [dr_controlboard_nws_yarp README](src/yarp-devices/dr_controlboard_nws_yarp/README.md) — parameters for exposing an attached control board over the YARP network
 * [dr_multipleimages_nws_livekit and dr_multipleimages_nwc_livekit README](src/yarp-devices/multipleimages_livekit_shared/README.md) — parameters for streaming the images of a camera over LiveKit (WebRTC), built with `DINRAIL_USES_LIVEKIT`
+* [dr_multipleimages_web_viewer README](src/yarp-devices/dr_multipleimages_web_viewer/README.md) — a web page to see the images of a camera (or of a remote robot), built with `DINRAIL_USES_LIVEKIT`
 
 ## Versioning policy
 

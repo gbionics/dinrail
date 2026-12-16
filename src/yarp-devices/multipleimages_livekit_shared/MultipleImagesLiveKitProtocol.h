@@ -50,7 +50,21 @@ struct ImageRequest
     int width{0};
     int height{0};
     double fps{0.0};
+
+    /**
+     * How the image is rendered before being sent. It is empty to send the image as it is, or
+     * `colormap` to send a DEPTH16 image as a color video, for example to show it in a browser: the
+     * depth between `rangeMin` and `rangeMax` (in millimetres, or both 0 for the default range) is
+     * mapped to colors, and the pixels without a measurement are black.
+     */
+    std::string render;
+    double rangeMin{0.0};
+    double rangeMax{0.0};
 };
+
+inline constexpr const char* kRenderColormap = "colormap";
+inline constexpr double kDefaultColormapMin = 200.0;
+inline constexpr double kDefaultColormapMax = 5000.0;
 
 struct ConfigureRequest
 {
