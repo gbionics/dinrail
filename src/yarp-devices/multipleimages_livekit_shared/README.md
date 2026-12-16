@@ -98,13 +98,16 @@ For each client, identified by the identity in its token, the server publishes:
 | Track                                     | Type  | Content                                                                          |
 |:------------------------------------------|:-----:|:---------------------------------------------------------------------------------|
 | `<client identity>/<image name>`          | video | BGR8 and BGRA8 images, as RGBA frames. The frame metadata has `frame_id` and the stamp in `user_timestamp` |
-| `<client identity>/<image name>/depth`    | data  | DEPTH16 images: little-endian `frame_id`, `width` and `height` (32 bit), then the 16-bit pixels |
+| `<client identity>/<image name>/depth`    | data  | DEPTH16 images: little-endian `frame_id`, `width` and `height` (32 bit), then the pixels compressed without loss with RVL, see `encodeDepthFrame()` in `MultipleImagesLiveKitProtocol.h` |
 | `<client identity>/stamps`                | data  | JSON with the stamps of the images sent in the same cycle, matched by `frame_id` |
 
 Requests and replies of the RPC methods `dinrail.multipleimages.configure`, `.get_intrinsics`,
 `.get_frame_names` and `.get_extrinsics` are JSON, see `MultipleImagesLiveKitProtocol.h`. Video is
 compressed by LiveKit with a lossy codec and without alpha channel, while the depth is lossless
-and not compressed, so it uses much more bandwidth: choose a small size or a low rate.
+and it uses much more bandwidth. RVL is fast, but its ratio depends on the image: expect a few times
+smaller than the raw 2 bytes per pixel, and less with noisy sensors. If the data track cannot carry
+the depth, the frames are dropped and the client reports it as not synchronized: choose a smaller
+size or a lower rate.
 
 The request of `configure` has two extensions that the NWC does not use, but that other clients
 (such as the web page of [dr_multipleimages_web_viewer](../dr_multipleimages_web_viewer/README.md)) do:

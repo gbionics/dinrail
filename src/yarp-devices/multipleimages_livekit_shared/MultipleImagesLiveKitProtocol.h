@@ -11,6 +11,7 @@
 #include <opencv2/core/mat.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -29,12 +30,15 @@
 namespace dinrail::multipleimages_livekit
 {
 
-inline constexpr int kProtocolVersion = 2;
+inline constexpr int kProtocolVersion = 3;
 
 inline constexpr const char* kConfigureMethod = "dinrail.multipleimages.configure";
 inline constexpr const char* kGetIntrinsicsMethod = "dinrail.multipleimages.get_intrinsics";
 inline constexpr const char* kGetFrameNamesMethod = "dinrail.multipleimages.get_frame_names";
 inline constexpr const char* kGetExtrinsicsMethod = "dinrail.multipleimages.get_extrinsics";
+
+/** Protocol version declared by a JSON request or reply, if it has a valid one. */
+std::optional<int> peekVersion(const std::string& payload);
 
 /** Name of the video track of an image sent to a client. */
 std::string videoTrackName(const std::string& clientIdentity, const std::string& imageName);
@@ -154,13 +158,24 @@ bool decode(const std::string& payload, ExtrinsicsReply& reply);
 
 /**
  * Binary payload of a data track frame with a DEPTH16 image: a little-endian header with
- * `frame_id`, `width` and `height` (three 32-bit unsigned integers) followed by the pixels, as
- * little-endian 16-bit unsigned integers in row-major order.
+ * `frame_id`, `width` and `height` (three 32-bit unsigned integers) followed by the pixels
+ * compressed without loss with RVL (Wilson, "Fast Lossless Depth Image Compression", 2017).
+ *
+ * The pixels are read in row-major order, and they are split into runs of zeros (pixels without a
+ * measurement) and runs of non-zero pixels. The stream is a sequence of nibbles (4 bits, two for
+ * each byte, the first one in the low half), made of variable-length integers: each nibble has 3
+ * bits of the value, from the least significant, and the high bit is set if another nibble
+ * follows. For each pair of runs, it has the number of zeros, the number of non-zero pixels, and
+ * for each of the latter the zigzag coding of the difference from the previous non-zero pixel (0 at
+ * the start of the image, and it is kept across the runs of zeros).
+ *
+ * @param expectedSize If not empty, the decoding fails if the image has another size.
  */
 std::vector<std::uint8_t> encodeDepthFrame(std::uint32_t frameId, const cv::Mat& depth);
 bool decodeDepthFrame(const std::vector<std::uint8_t>& payload,
                       std::uint32_t& frameId,
-                      cv::Mat& depth);
+                      cv::Mat& depth,
+                      const cv::Size& expectedSize = {});
 
 } // namespace dinrail::multipleimages_livekit
 

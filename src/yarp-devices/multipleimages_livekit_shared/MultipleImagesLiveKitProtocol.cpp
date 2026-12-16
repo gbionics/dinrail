@@ -21,7 +21,7 @@ namespace
 using json = nlohmann::json;
 
 constexpr std::size_t kDepthHeaderSize = 3 * sizeof(std::uint32_t);
-constexpr std::uint64_t kMaxDepthPixels = std::uint64_t{1} << 28;
+constexpr std::uint64_t kMaxDepthPixels = std::uint64_t{1} << 24;
 
 json toJson(const Stamp& stamp)
 {
@@ -131,6 +131,16 @@ std::uint32_t getU32(const std::uint8_t* in)
 std::string videoTrackName(const std::string& clientIdentity, const std::string& imageName)
 {
     return clientIdentity + "/" + imageName;
+}
+
+std::optional<int> peekVersion(const std::string& payload)
+{
+    std::optional<int> version;
+    parse(payload, [&](const json& j) {
+        version = get<int>(j, "version");
+        return true;
+    });
+    return version;
 }
 
 std::string depthTrackName(const std::string& clientIdentity, const std::string& imageName)
@@ -453,6 +463,102 @@ bool decode(const std::string& payload, ExtrinsicsReply& reply)
     });
 }
 
+namespace
+{
+
+// Writes 4-bit values, two for each byte, the first one in the low half.
+class NibbleWriter
+{
+public:
+    explicit NibbleWriter(std::vector<std::uint8_t>& bytes)
+        : m_bytes(bytes)
+    {
+    }
+
+    // Variable length: 3 bits of the value in each nibble, the high bit tells that another follows.
+    void writeVle(std::uint32_t value)
+    {
+        do
+        {
+            std::uint8_t nibble = value & 0x7U;
+            value >>= 3;
+            if (value != 0)
+            {
+                nibble |= 0x8U;
+            }
+            write(nibble);
+        } while (value != 0);
+    }
+
+private:
+    void write(std::uint8_t nibble)
+    {
+        if (m_high)
+        {
+            m_bytes.back() |= static_cast<std::uint8_t>(nibble << 4);
+        } else
+        {
+            m_bytes.push_back(nibble);
+        }
+        m_high = !m_high;
+    }
+
+    std::vector<std::uint8_t>& m_bytes;
+    bool m_high{false};
+};
+
+class NibbleReader
+{
+public:
+    NibbleReader(const std::uint8_t* bytes, std::size_t size)
+        : m_bytes(bytes)
+        , m_nibbles(2 * size)
+    {
+    }
+
+    bool readVle(std::uint32_t& value)
+    {
+        value = 0;
+        // At most 10 nibbles, that is 30 bits, far more than the 17 needed for 16-bit pixels.
+        for (unsigned shift = 0; shift <= 27; shift += 3)
+        {
+            if (m_position >= m_nibbles)
+            {
+                return false;
+            }
+            const std::uint8_t byte = m_bytes[m_position / 2];
+            const std::uint8_t nibble = (m_position % 2 == 0) ? (byte & 0xFU) : (byte >> 4);
+            ++m_position;
+            value |= static_cast<std::uint32_t>(nibble & 0x7U) << shift;
+            if ((nibble & 0x8U) == 0)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    const std::uint8_t* m_bytes;
+    std::size_t m_nibbles;
+    std::size_t m_position{0};
+};
+
+std::uint32_t zigzag(std::int32_t value)
+{
+    return (static_cast<std::uint32_t>(value) << 1) ^ static_cast<std::uint32_t>(value >> 31);
+}
+
+std::int32_t unzigzag(std::uint32_t value)
+{
+    return static_cast<std::int32_t>(value >> 1) ^ -static_cast<std::int32_t>(value & 1U);
+}
+
+} // namespace
+
+// The pixels are compressed with RVL (Wilson, "Fast Lossless Depth Image Compression", 2017): runs
+// of pixels without a measurement (zero) alternate with runs of pixels with a measurement, that
+// are coded as the difference from the previous one.
 std::vector<std::uint8_t> encodeDepthFrame(std::uint32_t frameId, const cv::Mat& depth)
 {
     std::vector<std::uint8_t> payload;
@@ -460,27 +566,40 @@ std::vector<std::uint8_t> encodeDepthFrame(std::uint32_t frameId, const cv::Mat&
     {
         return payload;
     }
-    const auto width = static_cast<std::size_t>(depth.cols);
-    const auto height = static_cast<std::size_t>(depth.rows);
-    payload.reserve(kDepthHeaderSize + width * height * sizeof(std::uint16_t));
+    const int width = depth.cols;
+    const int height = depth.rows;
+    payload.reserve(kDepthHeaderSize + static_cast<std::size_t>(width) * height / 2);
     putU32(payload, frameId);
     putU32(payload, static_cast<std::uint32_t>(width));
     putU32(payload, static_cast<std::uint32_t>(height));
 
-    for (int row = 0; row < depth.rows; ++row)
+    NibbleWriter writer(payload);
+    std::int32_t previous = 0;
+    const auto at = [&](std::size_t index) {
+        return depth.ptr<std::uint16_t>(static_cast<int>(index / width))[index % width];
+    };
+    const std::size_t total = static_cast<std::size_t>(width) * height;
+    std::size_t index = 0;
+    while (index < total)
     {
-        const auto* pixels = depth.ptr<std::uint16_t>(row);
-        if constexpr (std::endian::native == std::endian::little)
+        std::uint32_t zeros = 0;
+        while (index < total && at(index) == 0)
         {
-            const auto* bytes = reinterpret_cast<const std::uint8_t*>(pixels);
-            payload.insert(payload.end(), bytes, bytes + width * sizeof(std::uint16_t));
-        } else
+            ++zeros;
+            ++index;
+        }
+        const std::size_t runStart = index;
+        while (index < total && at(index) != 0)
         {
-            for (std::size_t col = 0; col < width; ++col)
-            {
-                payload.push_back(static_cast<std::uint8_t>(pixels[col] & 0xFFU));
-                payload.push_back(static_cast<std::uint8_t>(pixels[col] >> 8));
-            }
+            ++index;
+        }
+        writer.writeVle(zeros);
+        writer.writeVle(static_cast<std::uint32_t>(index - runStart));
+        for (std::size_t i = runStart; i < index; ++i)
+        {
+            const std::int32_t value = at(i);
+            writer.writeVle(zigzag(value - previous));
+            previous = value;
         }
     }
     return payload;
@@ -488,7 +607,8 @@ std::vector<std::uint8_t> encodeDepthFrame(std::uint32_t frameId, const cv::Mat&
 
 bool decodeDepthFrame(const std::vector<std::uint8_t>& payload,
                       std::uint32_t& frameId,
-                      cv::Mat& depth)
+                      cv::Mat& depth,
+                      const cv::Size& expectedSize)
 {
     if (payload.size() < kDepthHeaderSize)
     {
@@ -498,29 +618,52 @@ bool decodeDepthFrame(const std::vector<std::uint8_t>& payload,
     const std::uint32_t width = getU32(payload.data() + 4);
     const std::uint32_t height = getU32(payload.data() + 8);
     const std::uint64_t pixels = std::uint64_t{width} * height;
-    if (width == 0 || height == 0 || pixels > kMaxDepthPixels
-        || payload.size() != kDepthHeaderSize + pixels * sizeof(std::uint16_t))
+    if (width == 0 || height == 0 || pixels > kMaxDepthPixels)
+    {
+        return false;
+    }
+    // The size is checked before allocating the image, as a few bytes can describe a large one
+    if (!expectedSize.empty()
+        && (width != static_cast<std::uint32_t>(expectedSize.width)
+            || height != static_cast<std::uint32_t>(expectedSize.height)))
     {
         return false;
     }
 
-    depth.create(static_cast<int>(height), static_cast<int>(width), CV_16UC1);
-    const std::uint8_t* in = payload.data() + kDepthHeaderSize;
-    for (int row = 0; row < depth.rows; ++row)
+    cv::Mat decoded(static_cast<int>(height), static_cast<int>(width), CV_16UC1, cv::Scalar(0));
+    auto* out = decoded.ptr<std::uint16_t>(0);
+    NibbleReader reader(payload.data() + kDepthHeaderSize, payload.size() - kDepthHeaderSize);
+    std::int32_t previous = 0;
+    std::uint64_t position = 0;
+    while (position < pixels)
     {
-        auto* out = depth.ptr<std::uint16_t>(row);
-        if constexpr (std::endian::native == std::endian::little)
+        std::uint32_t zeros = 0;
+        std::uint32_t values = 0;
+        if (!reader.readVle(zeros) || zeros > pixels - position)
         {
-            std::memcpy(out, in, width * sizeof(std::uint16_t));
-        } else
-        {
-            for (std::uint32_t col = 0; col < width; ++col)
-            {
-                out[col] = static_cast<std::uint16_t>(in[2 * col] | (in[2 * col + 1] << 8));
-            }
+            return false;
         }
-        in += width * sizeof(std::uint16_t);
+        position += zeros;
+        if (!reader.readVle(values) || values > pixels - position)
+        {
+            return false;
+        }
+        for (std::uint32_t i = 0; i < values; ++i, ++position)
+        {
+            std::uint32_t code = 0;
+            if (!reader.readVle(code))
+            {
+                return false;
+            }
+            previous += unzigzag(code);
+            if (previous < 1 || previous > std::numeric_limits<std::uint16_t>::max())
+            {
+                return false;
+            }
+            out[position] = static_cast<std::uint16_t>(previous);
+        }
     }
+    depth = std::move(decoded);
     frameId = id;
     return true;
 }

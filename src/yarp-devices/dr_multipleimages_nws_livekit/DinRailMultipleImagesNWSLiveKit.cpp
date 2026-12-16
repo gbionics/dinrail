@@ -547,8 +547,15 @@ std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& 
     ConfigureRequest request;
     if (!decode(payload, request))
     {
-        return reject(dinrail::StatusCode::InvalidArgument,
-                      "Malformed request or unsupported protocol version");
+        const auto version = peekVersion(payload);
+        if (version && *version != kProtocolVersion)
+        {
+            return reject(dinrail::StatusCode::FailedPrecondition,
+                          "Unsupported protocol version " + std::to_string(*version)
+                              + ", the server uses " + std::to_string(kProtocolVersion)
+                              + ": update or reload the client");
+        }
+        return reject(dinrail::StatusCode::InvalidArgument, "Malformed request");
     }
     if (m_sensor == nullptr || !m_room)
     {

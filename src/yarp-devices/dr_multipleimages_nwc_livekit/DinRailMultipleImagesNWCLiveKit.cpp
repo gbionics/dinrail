@@ -393,9 +393,21 @@ void DinRailMultipleImagesNWCLiveKit::onVideoFrame(const std::string& name,
 void DinRailMultipleImagesNWCLiveKit::onDepthFrame(const std::string& name,
                                                    const std::vector<std::uint8_t>& payload)
 {
+    cv::Size expectedSize;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto it = m_images.find(name);
+        if (it == m_images.end() || !it->second.streamKnown
+            || !usesDataTrack(it->second.stream.format))
+        {
+            return;
+        }
+        expectedSize = {it->second.stream.width, it->second.stream.height};
+    }
+
     std::uint32_t frameId{0};
     cv::Mat frame;
-    if (!decodeDepthFrame(payload, frameId, frame))
+    if (!decodeDepthFrame(payload, frameId, frame, expectedSize))
     {
         yCWarning(MULTIPLEIMAGES_NWC) << "Dropped a malformed depth frame of" << name;
         return;

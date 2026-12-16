@@ -389,30 +389,78 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Protocol", "[yarp::dev]")
         CHECK_FALSE(decode("", request));
         CHECK_FALSE(decode("[1, 2]", request));
         CHECK_FALSE(decode(R"({"version": 99, "images": []})", request));
-        CHECK_FALSE(decode(R"({"version": 2, "fps": 10, "images": [{"name": "rgb"}]})", request));
+        CHECK_FALSE(decode(R"({"version": 3, "fps": 10, "images": [{"name": "rgb"}]})", request));
         StampMessage stamp;
         CHECK_FALSE(decode(R"({"set": [1], "images": []})", stamp));
     }
 
     SECTION("Depth frames")
     {
-        cv::Mat depth(3, 5, CV_16UC1);
-        for (int i = 0; i < 15; ++i)
-        {
-            depth.at<std::uint16_t>(i / 5, i % 5) = static_cast<std::uint16_t>(i * 1000 + 258);
-        }
-        std::vector<std::uint8_t> payload = encodeDepthFrame(42, depth);
-        REQUIRE(payload.size() == 12 + 30);
-
         std::uint32_t frameId = 0;
         cv::Mat decoded;
+
+        // A smooth image with holes and the extreme values is compressed without loss
+        cv::Mat depth(48, 64, CV_16UC1);
+        for (int row = 0; row < depth.rows; ++row)
+        {
+            for (int col = 0; col < depth.cols; ++col)
+            {
+                depth.at<std::uint16_t>(row, col)
+                    = col < 10 ? 0 : static_cast<std::uint16_t>(1000 + 3 * col + row);
+            }
+        }
+        depth.at<std::uint16_t>(20, 30) = 1;
+        depth.at<std::uint16_t>(20, 31) = 65535;
+        depth.at<std::uint16_t>(20, 32) = 1;
+        std::vector<std::uint8_t> payload = encodeDepthFrame(42, depth);
+        REQUIRE_FALSE(payload.empty());
+        CHECK(payload.size() < 12 + depth.total() * sizeof(std::uint16_t) / 3);
         REQUIRE(decodeDepthFrame(payload, frameId, decoded));
         CHECK(frameId == 42);
         CHECK(sameImage(depth, decoded));
+        CHECK(decodeDepthFrame(payload, frameId, decoded, cv::Size(64, 48)));
 
-        payload.pop_back();
-        CHECK_FALSE(decodeDepthFrame(payload, frameId, decoded));
-        CHECK_FALSE(decodeDepthFrame({}, frameId, decoded));
+        // Noise does not compress, but it is still lossless
+        cv::Mat noise(7, 9, CV_16UC1);
+        cv::RNG rng(1234);
+        rng.fill(noise, cv::RNG::UNIFORM, 0, 65536);
+        REQUIRE(decodeDepthFrame(encodeDepthFrame(1, noise), frameId, decoded));
+        CHECK(sameImage(noise, decoded));
+
+        // An image without measurements is tiny
+        const cv::Mat empty = cv::Mat::zeros(480, 640, CV_16UC1);
+        payload = encodeDepthFrame(2, empty);
+        CHECK(payload.size() < 20);
+        REQUIRE(decodeDepthFrame(payload, frameId, decoded));
+        CHECK(sameImage(empty, decoded));
+
+        payload = encodeDepthFrame(3, depth);
+        SECTION("Truncated frames are rejected")
+        {
+            payload.pop_back();
+            payload.pop_back();
+            CHECK_FALSE(decodeDepthFrame(payload, frameId, decoded));
+            CHECK_FALSE(decodeDepthFrame({}, frameId, decoded));
+        }
+
+        SECTION("An unexpected size is rejected")
+        {
+            CHECK_FALSE(decodeDepthFrame(payload, frameId, decoded, cv::Size(32, 24)));
+        }
+
+        SECTION("Invalid streams are rejected")
+        {
+            // A 1x1 image whose only pixel would have the value -1
+            const std::vector<std::uint8_t> negative{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0x10, 0x01};
+            CHECK_FALSE(decodeDepthFrame(negative, frameId, decoded));
+            // A large image described by a few bytes
+            const std::vector<std::uint8_t>
+                huge{1, 0, 0, 0, 0xFF, 0xFF, 0, 0, 0xFF, 0xFF, 0, 0, 0x00};
+            CHECK_FALSE(decodeDepthFrame(huge, frameId, decoded));
+            const std::vector<std::uint8_t>
+                large{1, 0, 0, 0, 0x00, 0x10, 0, 0, 0x00, 0x10, 0, 0, 0x00};
+            CHECK_FALSE(decodeDepthFrame(large, frameId, decoded, cv::Size(64, 48)));
+        }
     }
 }
 
@@ -622,6 +670,21 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::BrowserLikeClient", "[yarp::de
         const cv::Vec4b farB = depthColors.at<cv::Vec4b>(30, 6);
         CHECK(farA == farB);
         CHECK(farA != cv::Vec4b(0, 0, 0, 255));
+    }
+
+    SECTION("A client with another protocol version is told so")
+    {
+        std::string response;
+        REQUIRE(browser.performRpc("robot",
+                                   kConfigureMethod,
+                                   R"({"version": 1, "images": []})",
+                                   1s,
+                                   response));
+        ConfigureReply reply;
+        REQUIRE(decode(response, reply));
+        CHECK(reply.status == dinrail::StatusCode::FailedPrecondition);
+        CHECK(reply.message.find("protocol version 1") != std::string::npos);
+        CHECK(setup.hub.trackNames().empty());
     }
 
     SECTION("Invalid rendering is rejected")

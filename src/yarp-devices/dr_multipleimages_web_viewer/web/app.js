@@ -5,7 +5,7 @@
 // subscribes only to the tracks that the device publishes for it.
 
 const CONFIGURE_METHOD = "dinrail.multipleimages.configure";
-const PROTOCOL_VERSION = 2;
+const PROTOCOL_VERSION = 3;
 const POLL_PERIOD_MS = 1000;
 const RECONNECT_PERIOD_MS = 3000;
 
