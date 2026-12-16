@@ -156,7 +156,7 @@ bool sameImage(const cv::Mat& a, const cv::Mat& b)
            && cv::countNonZero(a.reshape(1) != b.reshape(1)) == 0;
 }
 
-constexpr const char* kTwoImages = "(images (rgb (width 32) (height 24) (fps 10)) (depth (fps 5)))";
+constexpr const char* kTwoImages = "(fps 10) (images (rgb (width 32) (height 24)) (depth))";
 
 } // namespace
 
@@ -212,7 +212,7 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::LocalServer", "[.livekit_serve
 
     DinRailMultipleImagesNWCLiveKit client;
     yarp::os::Property clientConfig;
-    clientConfig.fromString("(images (rgb (width 320) (height 240) (fps 10)) (depth (fps 5)))");
+    clientConfig.fromString("(fps 10) (images (rgb (width 320) (height 240)) (depth))");
     clientConfig.put("url", url);
     clientConfig.put("token", clientToken);
     clientConfig.put("server_identity", serverIdentity);
@@ -342,13 +342,14 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Protocol", "[yarp::dev]")
     SECTION("Requests and replies")
     {
         ConfigureRequest request;
-        request.images = {{"rgb", 640, 480, 15.0}, {"depth", 0, 0, 2.5}};
+        request.fps = 2.5;
+        request.images = {{"rgb", 640, 480}, {"depth", 0, 0}};
         ConfigureRequest decodedRequest;
         REQUIRE(decode(encode(request), decodedRequest));
         REQUIRE(decodedRequest.images.size() == 2);
         CHECK(decodedRequest.images[0].name == "rgb");
         CHECK(decodedRequest.images[0].width == 640);
-        CHECK(decodedRequest.images[1].fps == 2.5);
+        CHECK(decodedRequest.fps == 2.5);
 
         ConfigureReply reply;
         reply.images = {{"depth", dinrail::ImageFormat::DEPTH16, 32, 24, "c/depth/depth"}};
@@ -388,7 +389,7 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Protocol", "[yarp::dev]")
         CHECK_FALSE(decode("", request));
         CHECK_FALSE(decode("[1, 2]", request));
         CHECK_FALSE(decode(R"({"version": 99, "images": []})", request));
-        CHECK_FALSE(decode(R"({"version": 1, "images": [{"name": "rgb"}]})", request));
+        CHECK_FALSE(decode(R"({"version": 2, "fps": 10, "images": [{"name": "rgb"}]})", request));
         StampMessage stamp;
         CHECK_FALSE(decode(R"({"set": [1], "images": []})", stamp));
     }
@@ -453,31 +454,43 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Streaming", "[yarp::dev]")
         CHECK(sameImage(depth.image, setup.camera().depthImage()));
     }
 
-    SECTION("Each image is sent at its own rate")
+    SECTION("The images are sent together at the requested rate")
     {
         setup.step(0ms);
         REQUIRE(client->getImages(data).ok());
         const auto firstStamp = data.stamp.time;
 
-        // Neither image is due yet.
+        // They are not due yet.
         setup.step(20ms);
         REQUIRE(client->getImages(data).ok());
         CHECK(data.stamp.time == firstStamp);
         CHECK(data.allImagesValid());
 
-        // Only the image at 10 Hz is due, so the one at 5 Hz is older than the set.
+        // Both are due, and they have the same stamp
         setup.step(80ms);
-        REQUIRE(client->getImages(data).ok());
-        CHECK(data.stamp.time == setup.cameraTime());
-        CHECK(data.images.at("rgb").status.state() == dinrail::ImageState::VALID);
-        CHECK(data.images.at("depth").status.state() == dinrail::ImageState::NOT_SYNCHRONIZED);
-        CHECK(data.images.at("depth").stamp.time == firstStamp);
-
-        // Both are due again.
-        setup.step(100ms);
         REQUIRE(client->getImages(data).ok());
         CHECK(data.allImagesValid());
         CHECK(data.stamp.time == setup.cameraTime());
+        CHECK(data.images.at("rgb").stamp.time == setup.cameraTime());
+        CHECK(data.images.at("depth").stamp.time == setup.cameraTime());
+    }
+
+    SECTION("Without a rate the maximum one of the server is used")
+    {
+        auto fast = setup.openClient("client_b", "(images (rgb))");
+        REQUIRE(fast);
+        setup.step(0ms);
+        REQUIRE(fast->getImages(data).ok());
+        const auto firstStamp = data.stamp.time;
+
+        // The server runs every 33 ms, and so does the client without a rate
+        setup.step(33ms);
+        REQUIRE(fast->getImages(data).ok());
+        CHECK(data.stamp.time == setup.cameraTime());
+        CHECK(data.stamp.time > firstStamp);
+        // The client at 10 Hz does not receive it yet
+        REQUIRE(client->getImages(data).ok());
+        CHECK(data.stamp.time == firstStamp);
     }
 
     SECTION("An image that the camera does not provide is not sent")
@@ -568,7 +581,8 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::BrowserLikeClient", "[yarp::de
     SECTION("A depth image can be rendered with colors")
     {
         ConfigureRequest request;
-        request.images = {{"depth", 0, 0, 10.0}};
+        request.fps = 10.0;
+        request.images = {{"depth", 0, 0}};
         request.images[0].render = kRenderColormap;
         const ConfigureReply reply = configure(request);
         REQUIRE(reply.status == dinrail::StatusCode::Ok);
@@ -594,7 +608,8 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::BrowserLikeClient", "[yarp::de
     SECTION("The depth range can be set")
     {
         ConfigureRequest request;
-        request.images = {{"depth", 0, 0, 10.0}};
+        request.fps = 10.0;
+        request.images = {{"depth", 0, 0}};
         request.images[0].render = kRenderColormap;
         request.images[0].rangeMin = 0.0;
         request.images[0].rangeMax = 1100.0;
@@ -612,11 +627,12 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::BrowserLikeClient", "[yarp::de
     SECTION("Invalid rendering is rejected")
     {
         ConfigureRequest request;
-        request.images = {{"rgb", 0, 0, 10.0}};
+        request.fps = 10.0;
+        request.images = {{"rgb", 0, 0}};
         request.images[0].render = kRenderColormap;
         CHECK(configure(request).status == dinrail::StatusCode::InvalidArgument);
 
-        request.images = {{"depth", 0, 0, 10.0}};
+        request.images = {{"depth", 0, 0}};
         request.images[0].render = "unknown";
         CHECK(configure(request).status == dinrail::StatusCode::InvalidArgument);
 
@@ -630,7 +646,8 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::BrowserLikeClient", "[yarp::de
     SECTION("An empty request stops the streaming")
     {
         ConfigureRequest request;
-        request.images = {{"depth", 0, 0, 10.0}, {"rgb", 0, 0, 10.0}};
+        request.fps = 10.0;
+        request.images = {{"depth", 0, 0}, {"rgb", 0, 0}};
         request.images[0].render = kRenderColormap;
         REQUIRE(configure(request).status == dinrail::StatusCode::Ok);
         CHECK(setup.hub.trackNames().size() == 3);
@@ -676,9 +693,9 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::SourceDescription", "[yarp::de
 TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::MultipleClients", "[yarp::dev]")
 {
     Setup setup;
-    auto small = setup.openClient("client_a", "(images (rgb (width 32) (height 24) (fps 10)))");
-    auto full = setup.openClient("client_b",
-                                 "(images (rgb (fps 30)) (depth (width 32) (height 24) (fps 30)))");
+    auto small = setup.openClient("client_a", "(fps 10) (images (rgb (width 32) (height 24)))");
+    auto full
+        = setup.openClient("client_b", "(fps 30) (images (rgb) (depth (width 32) (height 24)))");
     REQUIRE(small);
     REQUIRE(full);
 
@@ -727,15 +744,17 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Rejections", "[yarp::dev]")
     SECTION("Invalid requests")
     {
         Setup setup;
-        CHECK_FALSE(setup.openClient("c", "(images (unknown (fps 10)))"));
-        CHECK_FALSE(setup.openClient("c", "(images (rgb (width 128) (height 96) (fps 10)))"));
-        CHECK_FALSE(setup.openClient("c", "(images (rgb (fps 100)))"));
-        CHECK_FALSE(setup.openClient("c", "(images (rgb (width 32) (fps 10)))"));
-        CHECK_FALSE(setup.openClient("c", "(images (rgb))"));
-        CHECK_FALSE(setup.openClient("c", "(images (rgb (fps 10)) (rgb (fps 10)))"));
-        CHECK_FALSE(setup.openClient("c", ""));
+        CHECK_FALSE(setup.openClient("c", "(fps 10) (images (unknown))"));
+        CHECK_FALSE(setup.openClient("c", "(fps 10) (images (rgb (width 128) (height 96)))"));
+        CHECK_FALSE(setup.openClient("c", "(fps 100) (images (rgb))"));
+        CHECK_FALSE(setup.openClient("c", "(fps 10) (images (rgb (width 32)))"));
+        CHECK_FALSE(setup.openClient("c", "(fps 0) (images (rgb))"));
+        CHECK_FALSE(setup.openClient("c", "(fps -5) (images (rgb))"));
+        CHECK_FALSE(setup.openClient("c", "(fps 10) (images (rgb (fps 10)))"));
+        CHECK_FALSE(setup.openClient("c", "(fps 10) (images (rgb) (rgb))"));
+        CHECK_FALSE(setup.openClient("c", "(fps 10)"));
         CHECK(setup.hub.trackNames().empty());
-        CHECK(setup.openClient("c", "(images (rgb (fps 10)))"));
+        CHECK(setup.openClient("c", "(fps 10) (images (rgb))"));
     }
 
     SECTION("Unknown server")
@@ -744,7 +763,7 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Rejections", "[yarp::dev]")
         auto client = std::make_unique<DinRailMultipleImagesNWCLiveKit>();
         client->setRoomFactory([&] { return std::make_unique<mock::MockRoom>(setup.hub, "c"); });
         yarp::os::Property config;
-        config.fromString("(images (rgb (fps 10)))");
+        config.fromString("(fps 10) (images (rgb))");
         config.put("url", "ws://mock");
         config.put("token", "mock_token");
         config.put("server_identity", "nobody");
@@ -755,27 +774,27 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Rejections", "[yarp::dev]")
     {
         Setup setup;
         setup.hub.roomName = "another_room";
-        CHECK_FALSE(setup.openClient("c", "(images (rgb (fps 10)))"));
+        CHECK_FALSE(setup.openClient("c", "(fps 10) (images (rgb))"));
     }
 
     SECTION("Maximum number of clients")
     {
         Setup setup("(max_clients 1)");
-        auto first = setup.openClient("a", "(images (rgb (fps 10)))");
+        auto first = setup.openClient("a", "(fps 10) (images (rgb))");
         REQUIRE(first);
-        CHECK_FALSE(setup.openClient("b", "(images (rgb (fps 10)))"));
+        CHECK_FALSE(setup.openClient("b", "(fps 10) (images (rgb))"));
         first->close();
         setup.settle();
-        CHECK(setup.openClient("b", "(images (rgb (fps 10)))"));
+        CHECK(setup.openClient("b", "(fps 10) (images (rgb))"));
     }
 
     SECTION("Maximum pixel rate")
     {
         Setup setup("(max_total_pixel_rate 100000)");
-        auto first = setup.openClient("a", "(images (rgb (fps 30)))");
+        auto first = setup.openClient("a", "(fps 30) (images (rgb))");
         REQUIRE(first);
-        CHECK_FALSE(setup.openClient("b", "(images (rgb (fps 30)))"));
-        CHECK(setup.openClient("b", "(images (rgb (width 16) (height 12) (fps 30)))"));
+        CHECK_FALSE(setup.openClient("b", "(fps 30) (images (rgb))"));
+        CHECK(setup.openClient("b", "(fps 30) (images (rgb (width 16) (height 12)))"));
     }
 }
 
@@ -830,7 +849,7 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Tokens", "[yarp::dev]")
         auto client = std::make_unique<DinRailMultipleImagesNWCLiveKit>();
         client->setRoomFactory([&] { return std::make_unique<mock::MockRoom>(setup.hub, "c"); });
         yarp::os::Property config;
-        config.fromString("(images (rgb (fps 10))) (room_name test_room) (url ws://127.0.0.1:7880) "
+        config.fromString("(fps 10) (images (rgb)) (room_name test_room) (url ws://127.0.0.1:7880) "
                           "(identity c) (server_identity robot)");
         REQUIRE(client->open(config));
         CHECK(isJwt(setup.hub.tokenOf("c")));

@@ -5,7 +5,7 @@
 // subscribes only to the tracks that the device publishes for it.
 
 const CONFIGURE_METHOD = "dinrail.multipleimages.configure";
-const PROTOCOL_VERSION = 1;
+const PROTOCOL_VERSION = 2;
 const POLL_PERIOD_MS = 1000;
 const RECONNECT_PERIOD_MS = 3000;
 
@@ -105,6 +105,7 @@ function createCamera(name) {
   };
   checkbox.addEventListener("change", () => {
     if (!checkbox.checked) showPlaceholder(camera, "Off");
+    showState(camera);
     syncStream();
   });
   cameras.set(name, camera);
@@ -118,13 +119,22 @@ function showPlaceholder(camera, text) {
   camera.view.replaceChildren(camera.placeholder);
 }
 
+// The state is the one of the camera, it only means something for the images that this page receives
+function showState(camera) {
+  const description = camera.description;
+  if (!description) return;
+  const off = !camera.checkbox.checked;
+  const state = off ? "off" : description.state;
+  camera.state.className = "badge " + state;
+  camera.state.textContent = state.replace("_", " ");
+  camera.stamp.textContent = off ? "" : "stamp " + (description.stamp_ns / 1e9).toFixed(3) + " s";
+}
+
 function updateCamera(camera, description) {
   const previous = camera.description;
   camera.description = description;
-  camera.state.className = "badge " + description.state;
-  camera.state.textContent = description.state.replace("_", " ");
+  showState(camera);
   camera.format.textContent = description.format + " " + description.width + "x" + description.height;
-  camera.stamp.textContent = "stamp " + (description.stamp_ns / 1e9).toFixed(3) + " s";
   if (!camera.track && (previous === null || previous.state !== description.state)) {
     showPlaceholder(
       camera,
@@ -168,7 +178,7 @@ function buildRequest() {
   for (const camera of cameras.values()) {
     const description = camera.description;
     if (!camera.checkbox.checked || !description || description.state === "missing") continue;
-    const image = { name: camera.name, width: 0, height: 0, fps };
+    const image = { name: camera.name, width: 0, height: 0 };
     if (maxWidth > 0 && description.width > maxWidth) {
       image.width = maxWidth;
       image.height = Math.max(1, Math.round((maxWidth * description.height) / description.width));
@@ -180,7 +190,7 @@ function buildRequest() {
     }
     images.push(image);
   }
-  return { version: PROTOCOL_VERSION, images };
+  return { version: PROTOCOL_VERSION, fps, images };
 }
 
 async function syncStream() {

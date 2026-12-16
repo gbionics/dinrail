@@ -100,6 +100,11 @@ select {
   background: #7a2121;
 }
 
+.badge.off {
+  background: #3a3a3a;
+  color: #aaa;
+}
+
 .view {
   align-items: center;
   aspect-ratio: 4 / 3;

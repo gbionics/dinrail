@@ -12,7 +12,7 @@ They are only built if dinrail is compiled with `DINRAIL_USES_YARP`, `DINRAIL_US
   `dinrail::IMultipleImages` for the images that it requested.
 
 A room can have several servers (each one with its own identity), and each server can have several
-clients. Each client chooses the images that it needs, with their size and rate, so that the
+clients. Each client chooses the images that it needs, with their size and the common rate, so that the
 bandwidth can be tuned separately for each of them.
 
 ## Parameters of dr_multipleimages_nws_livekit
@@ -43,14 +43,15 @@ the token or the API key and secret are required, see [Authentication](#authenti
 | identity        | string | -     | `client-<random>` | No     | Identity of the client in the token that is created. It must be unique in the room       |
 | room_name       | string | -     | `dinrail`       | No       | Room of the token that is created. Otherwise, if set, the device fails to open if the room of the token is different |
 | server_identity | string | -     | -               | Yes      | Identity of the participant running `dr_multipleimages_nws_livekit`                      |
+| fps             | double | Hz    | max of the server | No     | Rate of all the images, at most `1/period` of the server. Without it, the server sends at `1/period` |
 | sync_tolerance  | double | s     | 0.01            | No       | Maximum difference between the stamps of two images to consider them synchronized       |
 | images          | group  | -     | -               | Yes      | One subgroup for each requested image, named as the image                                |
 
-Each subgroup of `images` has the following parameters:
+Each subgroup of `images` has the following parameters. The rate cannot be set for a single image: all
+the images are sent together, so that they are synchronized.
 
 | Parameter name | Type   | Units | Default Value | Required | Description                                                                  |
 |:---------------|:------:|:-----:|:-------------:|:--------:|:-----------------------------------------------------------------------------|
-| fps            | double | Hz    | -             | Yes      | Rate of the image, at most `1/period` of the server                          |
 | width          | int    | pixel | 0 (native)    | No       | Width of the image, together with height                                     |
 | height         | int    | pixel | 0 (native)    | No       | Height of the image, together with width                                     |
 
@@ -60,9 +61,10 @@ For example, in a `yarprobotinterface` xml file:
 <device type="dr_multipleimages_nwc_livekit" name="camera_client">
   <param name="url">wss://my-project.livekit.cloud</param>
   <param name="server_identity">robot</param>
+  <param name="fps">15</param>
   <group name="images">
-    <group name="rgb"><param name="width">640</param><param name="height">480</param><param name="fps">15</param></group>
-    <group name="depth"><param name="width">320</param><param name="height">240</param><param name="fps">5</param></group>
+    <group name="rgb"><param name="width">640</param><param name="height">480</param></group>
+    <group name="depth"><param name="width">320</param><param name="height">240</param></group>
   </group>
 </device>
 ~~~
@@ -77,15 +79,17 @@ For example, in a `yarprobotinterface` xml file:
   (with nearest neighbour interpolation for the depth, not to create measurements). The intrinsics
   returned by the client are the ones of the image that it receives. The frame names and the
   extrinsics are the same of the device, but only for the requested images.
-* The server sends a frame when at least `1/fps` has passed since the last one for that client and image,
-  and it does not read the images while there are no clients.
+* The server sends all the images of a client together, from the same acquisition, when at least
+  `1/fps` has passed since the last time for that client. It does not read the images while there are
+  no clients.
 * Nothing is published for a client until its request was accepted and the tracks are ready, so
   `getImages()` of the client reports the images as `ImageState::MISSING` until then. After a
   disconnection of the client or the server, the client sends its request again.
 * The stamp of each image is the one read by the server. The stamp of a set is the most recent
   among its images, and the other images are valid if their stamp differs by at most
-  `sync_tolerance`, otherwise they are `ImageState::NOT_SYNCHRONIZED`. As each image has its own
-  rate, images with different rates are not always synchronized.
+  `sync_tolerance`, otherwise they are `ImageState::NOT_SYNCHRONIZED`. As the images are sent together
+  they have the same stamp, unless the device does not provide one of them in a cycle: then the client
+  keeps the previous one, that is `NOT_SYNCHRONIZED`.
 
 ## Wire protocol
 

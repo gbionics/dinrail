@@ -266,15 +266,16 @@ void DinRailMultipleImagesNWSLiveKit::publishToClient(Client& client,
 
     StampMessage message;
     message.setStamp = m_data.stamp;
+    if (client.lastSent && now - *client.lastSent < client.interval - tolerance)
+    {
+        return;
+    }
+    client.lastSent = now;
     for (ClientImage& image : client.images)
     {
         const auto sample = m_data.images.find(image.name);
         if (sample == m_data.images.end()
             || sample->second.status.state() == dinrail::ImageState::MISSING)
-        {
-            continue;
-        }
-        if (image.lastSent && now - *image.lastSent < image.interval - tolerance)
         {
             continue;
         }
@@ -313,7 +314,6 @@ void DinRailMultipleImagesNWSLiveKit::publishToClient(Client& client,
                                           image.rgba.rows,
                                           {frameId, toMicroseconds(stamp)});
         }
-        image.lastSent = now;
         if (sent)
         {
             message.images.push_back({image.name, frameId, stamp});
@@ -376,7 +376,8 @@ void DinRailMultipleImagesNWSLiveKit::publishClient(const std::string& identity,
         room = m_room.get();
         for (const ClientImage& image : client->second.images)
         {
-            specs.push_back({image.name, image.sentAsData(), image.transform.size(), image.fps});
+            specs.push_back(
+                {image.name, image.sentAsData(), image.transform.size(), client->second.fps});
         }
     }
 
@@ -578,7 +579,15 @@ std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& 
 
     // Validate the whole request before changing anything.
     const double maxFps = (1.0 / m_period) * (1.0 + 1e-6);
+    if (request.fps < 0.0 || request.fps > maxFps)
+    {
+        return reject(dinrail::StatusCode::InvalidArgument, "The rate must be in (0, 1/period]");
+    }
     Client client;
+    // A rate of 0 means the maximum one
+    client.fps = request.fps > 0.0 ? request.fps : 1.0 / m_period;
+    client.interval = std::chrono::round<std::chrono::nanoseconds>(
+        std::chrono::duration<double>(1.0 / client.fps));
     for (const ImageRequest& requested : request.images)
     {
         if (std::any_of(client.images.begin(), client.images.end(), [&](const ClientImage& image) {
@@ -603,11 +612,6 @@ std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& 
         {
             return reject(dinrail::StatusCode::Unimplemented,
                           "The image " + requested.name + " has an unsupported format");
-        }
-        if (!(requested.fps > 0.0) || requested.fps > maxFps)
-        {
-            return reject(dinrail::StatusCode::InvalidArgument,
-                          "The rate of " + requested.name + " must be in (0, 1/period]");
         }
         const auto transform = ImageStreamTransform::compute(sample->second.image.size(),
                                                              requested.width,
@@ -642,10 +646,7 @@ std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& 
             image.rangeMin = defaultRange ? kDefaultColormapMin : requested.rangeMin;
             image.rangeMax = defaultRange ? kDefaultColormapMax : requested.rangeMax;
         }
-        image.interval = std::chrono::round<std::chrono::nanoseconds>(
-            std::chrono::duration<double>(1.0 / requested.fps));
-        image.fps = requested.fps;
-        client.pixelRate += static_cast<double>(transform->size().area()) * requested.fps;
+        client.pixelRate += static_cast<double>(transform->size().area()) * client.fps;
         client.images.push_back(std::move(image));
     }
 

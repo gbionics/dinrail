@@ -148,10 +148,7 @@ std::string encode(const ConfigureRequest& request)
     json images = json::array();
     for (const ImageRequest& image : request.images)
     {
-        json entry{{"name", image.name},
-                   {"width", image.width},
-                   {"height", image.height},
-                   {"fps", image.fps}};
+        json entry{{"name", image.name}, {"width", image.width}, {"height", image.height}};
         if (!image.render.empty())
         {
             entry["render"] = image.render;
@@ -160,7 +157,7 @@ std::string encode(const ConfigureRequest& request)
         }
         images.push_back(std::move(entry));
     }
-    return json{{"version", kProtocolVersion}, {"images", images}}.dump();
+    return json{{"version", kProtocolVersion}, {"fps", request.fps}, {"images", images}}.dump();
 }
 
 bool decode(const std::string& payload, ConfigureRequest& request)
@@ -172,17 +169,17 @@ bool decode(const std::string& payload, ConfigureRequest& request)
             return false;
         }
         ConfigureRequest decoded;
+        decoded.fps = get<double>(j, "fps").value_or(0.0);
         for (const json& entry : j["images"])
         {
             const auto name = get<std::string>(entry, "name");
             const auto width = get<int>(entry, "width");
             const auto height = get<int>(entry, "height");
-            const auto fps = get<double>(entry, "fps");
-            if (!name || !width || !height || !fps)
+            if (!name || !width || !height)
             {
                 return false;
             }
-            ImageRequest image{*name, *width, *height, *fps};
+            ImageRequest image{*name, *width, *height};
             image.render = get<std::string>(entry, "render").value_or("");
             image.rangeMin = get<double>(entry, "range_min").value_or(0.0);
             image.rangeMax = get<double>(entry, "range_max").value_or(0.0);

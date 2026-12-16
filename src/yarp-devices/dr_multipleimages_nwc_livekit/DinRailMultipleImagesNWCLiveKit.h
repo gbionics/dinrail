@@ -16,6 +16,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -32,7 +33,7 @@
  * LiveKit (WebRTC).
  *
  * The device joins the LiveKit room of the server, and asks it to stream only the listed images,
- * at the listed size and rate, so that each client can tune the bandwidth that it uses.
+ * at the listed size and at the given rate, so that each client can tune the bandwidth that it uses.
  *
  * | Parameter name  | Type   | Units | Default Value   | Required | Description                                                                                       |
  * |:---------------:|:------:|:-----:|:---------------:|:--------:|:-------------------------------------------------------------------------------------------------:|
@@ -43,6 +44,7 @@
  * | identity        | string | -     | `client-<random>`| No      | Identity of the client in the token that is created. It must be unique in the room                |
  * | room_name       | string | -     | `dinrail`       | No       | Room of the token that is created. Otherwise, if set, the device fails to open if the room of the token is different |
  * | server_identity | string | -     | -               | Yes      | Identity of the participant running `dr_multipleimages_nws_livekit`                               |
+ * | fps             | double | Hz    | max of the server | No     | Rate of all the images, at most the one of the server. They are sent together, from the same acquisition |
  * | sync_tolerance  | double | s     | 0.01            | No       | Maximum difference between the stamps of two images to consider them synchronized                 |
  * | images          | group  | -     | -               | Yes      | One subgroup for each requested image, named as the image, see below                              |
  *
@@ -53,15 +55,15 @@
  *
  * | Parameter name | Type   | Units | Default Value | Required | Description                                                                              |
  * |:--------------:|:------:|:-----:|:-------------:|:--------:|:----------------------------------------------------------------------------------------:|
- * | fps            | double | Hz    | -             | Yes      | Rate at which the image is streamed, at most the one of the server                       |
  * | width          | int    | pixel | 0 (native)    | No       | Width of the image. If width and height are set, the image is cropped to their aspect ratio |
  * | height         | int    | pixel | 0 (native)    | No       | Height of the image, it must be set together with width                                  |
  *
  * For example, in a yarprobotinterface xml file:
  * ~~~xml
+ * <param name="fps">15</param>
  * <group name="images">
- *   <group name="rgb"><param name="width">640</param><param name="height">480</param><param name="fps">15</param></group>
- *   <group name="depth"><param name="width">320</param><param name="height">240</param><param name="fps">5</param></group>
+ *   <group name="rgb"><param name="width">640</param><param name="height">480</param></group>
+ *   <group name="depth"><param name="width">320</param><param name="height">240</param></group>
  * </group>
  * ~~~
  *
@@ -114,9 +116,8 @@ private:
         dinrail::multipleimages_livekit::ImageStream stream;
         bool streamKnown{false};
 
-        // Frames and stamps arrive separately, and they are matched by frame id.
+        // Frames arrive separately from the stamp messages, and they are matched by frame id.
         std::map<std::uint32_t, cv::Mat> frames;
-        std::map<std::uint32_t, dinrail::Stamp> stamps;
 
         bool hasLatest{false};
         std::uint32_t latestFrameId{0};
@@ -139,17 +140,20 @@ private:
     void onDepthFrame(const std::string& name, const std::vector<std::uint8_t>& payload);
     void onStampMessage(const std::vector<std::uint8_t>& payload);
     void storeFrame(ImageState& state, std::uint32_t frameId, cv::Mat&& frame);
-    static void commitIfComplete(ImageState& state, std::uint32_t frameId);
+    void commitSets();
 
     dinrail::livekit_transport::RoomFactory m_roomFactory{
         &dinrail::livekit_transport::createSdkRoom};
     std::string m_serverIdentity;
     std::chrono::nanoseconds m_syncTolerance{std::chrono::milliseconds(10)};
     std::vector<dinrail::multipleimages_livekit::ImageRequest> m_requests;
+    double m_fps{0.0};
 
     std::mutex m_mutex;
     std::shared_ptr<dinrail::livekit_transport::IRoom> m_room;
     std::unordered_map<std::string, ImageState> m_images;
+    // Sets of images that were sent together and are not published yet, the oldest first
+    std::deque<dinrail::multipleimages_livekit::StampMessage> m_pendingSets;
     bool m_configured{false};
 
     std::mutex m_workerMutex;

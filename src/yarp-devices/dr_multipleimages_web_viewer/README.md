@@ -23,7 +23,8 @@ It is built with the other LiveKit devices, if dinrail is compiled with `DINRAIL
 
 The page shows a card for each image of the camera, with its state (`valid`, `not synchronized` or
 `missing`), format, size, stamp, and the size and rate that the browser receives. A checkbox turns
-each image on and off: images that are off are not read, rendered or sent to that browser. DEPTH16
+each image on and off: images that are off are not read, rendered or sent to that browser, and their
+card says `off` instead of the state and stamp. DEPTH16
 images are shown with colors (near is warm, far is cold, black has no measurement).
 
 To show the images of a remote robot, attach the viewer to a `dr_multipleimages_nwc_livekit`, as in

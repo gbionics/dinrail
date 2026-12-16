@@ -54,6 +54,15 @@ bool DinRailMultipleImagesNWCLiveKit::parseImages(yarp::os::Searchable& config)
         return false;
     }
 
+    const double fps = config.check("fps", yarp::os::Value(0.0)).asFloat64();
+    if (config.check("fps") && fps <= 0.0)
+    {
+        yCError(MULTIPLEIMAGES_NWC) << "The parameter 'fps' must be positive, got" << fps;
+        return false;
+    }
+    // Without it, the server uses its maximum rate
+    m_fps = fps;
+
     m_requests.clear();
     for (int i = 1; i < group.size(); ++i)
     {
@@ -68,14 +77,13 @@ bool DinRailMultipleImagesNWCLiveKit::parseImages(yarp::os::Searchable& config)
         request.name = entry->get(0).asString();
         request.width = entry->check("width", yarp::os::Value(0)).asInt32();
         request.height = entry->check("height", yarp::os::Value(0)).asInt32();
-        request.fps = entry->check("fps", yarp::os::Value(0.0)).asFloat64();
-        if (request.name.empty() || request.fps <= 0.0 || request.width < 0 || request.height < 0
+        if (request.name.empty() || entry->check("fps") || request.width < 0 || request.height < 0
             || (request.width == 0) != (request.height == 0))
         {
             yCError(MULTIPLEIMAGES_NWC) << "Invalid image" << request.name
-                                        << ": 'fps' must be positive, and 'width' and 'height' "
-                                           "must be both set or both "
-                                           "omitted";
+                                        << ": 'width' and 'height' must be both set or both "
+                                           "omitted, and the rate cannot be set for a single "
+                                           "image, use the parameter 'fps'";
             return false;
         }
         if (std::any_of(m_requests.begin(), m_requests.end(), [&](const ImageRequest& other) {
@@ -245,6 +253,7 @@ bool DinRailMultipleImagesNWCLiveKit::close()
 
     std::lock_guard<std::mutex> lock(m_mutex);
     m_images.clear();
+    m_pendingSets.clear();
     return true;
 }
 
@@ -309,7 +318,7 @@ dinrail::Status DinRailMultipleImagesNWCLiveKit::configureStreams()
 {
     std::string response;
     if (const dinrail::Status status
-        = callRpc(kConfigureMethod, encode(ConfigureRequest{m_requests}), response);
+        = callRpc(kConfigureMethod, encode(ConfigureRequest{m_fps, m_requests}), response);
         !status.ok())
     {
         return status;
@@ -338,6 +347,7 @@ dinrail::Status DinRailMultipleImagesNWCLiveKit::configureStreams()
         }
     }
     // The server restarts the frame ids, so anything received before is not comparable.
+    m_pendingSets.clear();
     for (const ImageStream& stream : reply.images)
     {
         ImageState& state = m_images[stream.name];
@@ -416,17 +426,12 @@ void DinRailMultipleImagesNWCLiveKit::onStampMessage(const std::vector<std::uint
     }
 
     std::lock_guard<std::mutex> lock(m_mutex);
-    for (const StampMessage::Image& image : message.images)
+    m_pendingSets.push_back(std::move(message));
+    while (m_pendingSets.size() > kMaxPendingEntries)
     {
-        const auto it = m_images.find(image.name);
-        if (it == m_images.end())
-        {
-            continue;
-        }
-        it->second.stamps[image.frameId] = image.stamp;
-        trim(it->second.stamps);
-        commitIfComplete(it->second, image.frameId);
+        m_pendingSets.pop_front();
     }
+    commitSets();
 }
 
 void DinRailMultipleImagesNWCLiveKit::storeFrame(ImageState& state,
@@ -435,30 +440,53 @@ void DinRailMultipleImagesNWCLiveKit::storeFrame(ImageState& state,
 {
     state.frames[frameId] = std::move(frame);
     trim(state.frames);
-    commitIfComplete(state, frameId);
+    commitSets();
 }
 
-void DinRailMultipleImagesNWCLiveKit::commitIfComplete(ImageState& state, std::uint32_t frameId)
+// The images sent together are published as a whole, once all of them were received, because
+// they travel on different tracks and so they do not arrive at the same time.
+void DinRailMultipleImagesNWCLiveKit::commitSets()
 {
-    const auto frame = state.frames.find(frameId);
-    const auto stamp = state.stamps.find(frameId);
-    if (frame == state.frames.end() || stamp == state.stamps.end())
+    for (auto set = m_pendingSets.rbegin(); set != m_pendingSets.rend(); ++set)
     {
+        const bool complete = std::all_of(set->images.begin(),
+                                          set->images.end(),
+                                          [this](const StampMessage::Image& image) {
+                                              const auto state = m_images.find(image.name);
+                                              return state == m_images.end()
+                                                     || state->second.frames.count(image.frameId)
+                                                            > 0;
+                                          });
+        if (!complete)
+        {
+            continue;
+        }
+
+        for (const StampMessage::Image& image : set->images)
+        {
+            const auto it = m_images.find(image.name);
+            if (it == m_images.end())
+            {
+                continue;
+            }
+            ImageState& state = it->second;
+            const bool newer = !state.hasLatest
+                               || static_cast<std::int32_t>(image.frameId - state.latestFrameId)
+                                      > 0;
+            if (newer)
+            {
+                state.latest = std::move(state.frames.at(image.frameId));
+                state.latestStamp = image.stamp;
+                state.latestFrameId = image.frameId;
+                state.hasLatest = true;
+            }
+            // Whatever is not newer than the committed frame will not be used anymore.
+            state.frames.erase(state.frames.begin(), state.frames.upper_bound(image.frameId));
+        }
+        // The sets that are older than the committed one are dropped.
+        m_pendingSets.erase(m_pendingSets.begin(), set.base());
         return;
     }
-
-    const bool newer = !state.hasLatest
-                       || static_cast<std::int32_t>(frameId - state.latestFrameId) > 0;
-    if (newer)
-    {
-        state.latest = std::move(frame->second);
-        state.latestStamp = stamp->second;
-        state.latestFrameId = frameId;
-        state.hasLatest = true;
-    }
-    // Whatever is not newer than the committed frame will not be used anymore.
-    state.frames.erase(state.frames.begin(), state.frames.upper_bound(frameId));
-    state.stamps.erase(state.stamps.begin(), state.stamps.upper_bound(frameId));
 }
 
 dinrail::Status DinRailMultipleImagesNWCLiveKit::getImageNames(std::vector<std::string>& imageNames)

@@ -378,7 +378,8 @@ TEST_CASE("dev::DinRailMultipleImagesWebViewerTest::Streaming", "[yarp::dev]")
                            });
 
     ConfigureRequest request;
-    request.images = {{"depth", 32, 24, 10.0}};
+    request.fps = 10.0;
+    request.images = {{"depth", 32, 24}};
     request.images[0].render = kRenderColormap;
     request.images[0].rangeMin = session.at("depth_min");
     request.images[0].rangeMax = session.at("depth_max");

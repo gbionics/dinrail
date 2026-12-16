@@ -29,7 +29,7 @@
 namespace dinrail::multipleimages_livekit
 {
 
-inline constexpr int kProtocolVersion = 1;
+inline constexpr int kProtocolVersion = 2;
 
 inline constexpr const char* kConfigureMethod = "dinrail.multipleimages.configure";
 inline constexpr const char* kGetIntrinsicsMethod = "dinrail.multipleimages.get_intrinsics";
@@ -49,7 +49,6 @@ struct ImageRequest
     std::string name;
     int width{0};
     int height{0};
-    double fps{0.0};
 
     /**
      * How the image is rendered before being sent. It is empty to send the image as it is, or
@@ -68,6 +67,12 @@ inline constexpr double kDefaultColormapMax = 5000.0;
 
 struct ConfigureRequest
 {
+    /**
+     * Rate at which the images are sent. It is the same for all of them, so that they are always
+     * sent together, from the same acquisition. 0 means the maximum rate of the server. It is not
+     * used if the list of images is empty.
+     */
+    double fps{0.0};
     std::vector<ImageRequest> images;
 };
 

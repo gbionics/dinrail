@@ -20,16 +20,17 @@
         <param name="room_name">dinrail</param>
         <param name="identity">camera-client</param>
         <param name="server_identity">robot</param>
+        <!-- Rate of all the images, they are sent together so that they are synchronized.
+             Optional: without it, the maximum rate of the server is used -->
+        <!-- <param name="fps">10</param> -->
         <group name="images">
             <group name="rgb">
                 <param name="width">320</param>
                 <param name="height">240</param>
-                <param name="fps">15</param>
             </group>
             <group name="depth">
                 <param name="width">160</param>
                 <param name="height">120</param>
-                <param name="fps">5</param>
             </group>
         </group>
     </device>

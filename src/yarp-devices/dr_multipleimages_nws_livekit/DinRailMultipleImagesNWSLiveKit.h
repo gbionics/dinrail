@@ -158,9 +158,6 @@ private:
         std::string name;
         dinrail::ImageFormat format{dinrail::ImageFormat::BGR8};
         dinrail::multipleimages_livekit::ImageStreamTransform transform;
-        double fps{0.0};
-        std::chrono::nanoseconds interval{0};
-        std::optional<std::chrono::steady_clock::time_point> lastSent;
         std::uint32_t nextFrameId{1};
         // A DEPTH16 image rendered with colors is sent as a video, with the depth range
         bool colormap{false};
@@ -183,6 +180,10 @@ private:
     struct Client
     {
         std::vector<ClientImage> images;
+        // All the images are sent together at this rate
+        double fps{0.0};
+        std::chrono::nanoseconds interval{0};
+        std::optional<std::chrono::steady_clock::time_point> lastSent;
         std::unique_ptr<dinrail::livekit_transport::IDataTrackPublisher> stamps;
         double pixelRate{0.0};
         // Identifies the request, to discard the tracks of one that was replaced or removed
