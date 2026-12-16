@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 find_package(httplib REQUIRED)
-find_package(OpenSSL REQUIRED)
 
 # The web application, embedded in the device so that there is nothing to install
 set(_web_dir ${CMAKE_CURRENT_SOURCE_DIR}/web)
@@ -33,8 +32,6 @@ add_custom_command(
 add_library(dinrail-multipleimages-web-viewer STATIC
   DinRailMultipleImagesWebViewer.cpp
   DinRailMultipleImagesWebViewer.h
-  LiveKitToken.cpp
-  LiveKitToken.h
   WebAssets.h
   ${_web_assets_cpp}
   ${CMAKE_CURRENT_SOURCE_DIR}/../dr_multipleimages_nws_livekit/DinRailMultipleImagesNWSLiveKit.cpp
@@ -50,7 +47,6 @@ target_link_libraries(dinrail-multipleimages-web-viewer
   PUBLIC
     dinrail-multipleimages-livekit
     httplib::httplib
-    OpenSSL::Crypto
     YARP::YARP_os
     YARP::YARP_dev
 )

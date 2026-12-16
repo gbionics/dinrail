@@ -43,14 +43,18 @@
  *
  * | Parameter name       | Type   | Units  | Default Value  | Required | Description                                                                                                  |
  * |:--------------------:|:------:|:------:|:--------------:|:--------:|:------------------------------------------------------------------------------------------------------------:|
- * | url                  | string | -      | `LIVEKIT_URL`  | Yes (*)  | URL of the LiveKit server, for example `ws://localhost:7880`                                                 |
- * | token                | string | -      | `LIVEKIT_TOKEN`| Yes (*)  | Access token of this participant, that determines the room and the identity of the server                    |
- * | room_name            | string | -      | -              | No       | If set, the device fails to open if the room of the token has a different name                               |
+ * | url                  | string | -      | `LIVEKIT_URL`  | No       | URL of the LiveKit server, default `ws://127.0.0.1:7880`                                                     |
+ * | token                | string | -      | `LIVEKIT_TOKEN`| No (*)   | Access token of this participant, that determines the room and the identity of the server                    |
+ * | api_key              | string | -      | `LIVEKIT_API_KEY`| No (*) | API key used to create the token if `token` is not set                                                       |
+ * | api_secret           | string | -      | `LIVEKIT_API_SECRET`| No (*) | API secret used to create the token if `token` is not set                                                 |
+ * | identity             | string | -      | `robot`        | No       | Identity of the server in the token that is created                                                          |
+ * | room_name            | string | -      | `dinrail`      | No       | Room of the token that is created. Otherwise, if set, the device fails to open if the room of the token is different |
  * | period               | double | s      | 0.033          | No       | Period of the thread that reads the images. It is also the highest rate that a client can request           |
  * | max_clients          | int    | -      | 4              | No       | Maximum number of clients streaming at the same time                                                         |
  * | max_total_pixel_rate | double | pixel/s| 0 (no limit)   | No       | Maximum sum, over all the clients and images, of `width * height * fps`                                      |
  *
- * (*) If the parameter is missing, the environment variable in the default value column is used.
+ * (*) If the parameter is missing, the environment variable in the default value column is used. The
+ * token is created if it is missing, see the README.
  *
  * The token must allow to publish video and data, and the tracks are published asynchronously after
  * a request is accepted. See the README for the details and the wire protocol.

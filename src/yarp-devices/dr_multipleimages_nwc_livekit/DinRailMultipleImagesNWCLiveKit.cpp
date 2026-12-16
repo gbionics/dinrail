@@ -3,6 +3,8 @@
 
 #include "DinRailMultipleImagesNWCLiveKit.h"
 
+#include "LiveKitToken.h"
+
 #include <yarp/os/Bottle.h>
 #include <yarp/os/LogComponent.h>
 #include <yarp/os/LogStream.h>
@@ -10,7 +12,6 @@
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
-#include <cstdlib>
 
 namespace
 {
@@ -23,18 +24,6 @@ constexpr auto kRpcTimeout = std::chrono::milliseconds(2000);
 constexpr auto kConfigurationRetryPeriod = std::chrono::milliseconds(1000);
 // Frames and stamps that arrive without their counterpart are kept for a few cycles only.
 constexpr std::size_t kMaxPendingEntries = 8;
-
-std::string readParameterOrEnvironment(yarp::os::Searchable& config,
-                                       const char* parameter,
-                                       const char* environmentVariable)
-{
-    if (config.check(parameter))
-    {
-        return config.find(parameter).asString();
-    }
-    const char* value = std::getenv(environmentVariable);
-    return value != nullptr ? value : "";
-}
 
 template <class Map> void trim(Map& map)
 {
@@ -105,23 +94,12 @@ bool DinRailMultipleImagesNWCLiveKit::open(yarp::os::Searchable& config)
 {
     close();
 
-    const std::string url = readParameterOrEnvironment(config, "url", "LIVEKIT_URL");
-    const std::string token = readParameterOrEnvironment(config, "token", "LIVEKIT_TOKEN");
-    if (url.empty() || token.empty())
-    {
-        yCError(MULTIPLEIMAGES_NWC) << "The parameters 'url' and 'token' are required, or they "
-                                       "must be set in the environment variables LIVEKIT_URL "
-                                       "and LIVEKIT_TOKEN";
-        return false;
-    }
     if (!config.check("server_identity") || config.find("server_identity").asString().empty())
     {
         yCError(MULTIPLEIMAGES_NWC) << "The parameter 'server_identity' is required";
         return false;
     }
     m_serverIdentity = config.find("server_identity").asString();
-    const std::string roomName = config.check("room_name") ? config.find("room_name").asString()
-                                                           : "";
     const double syncTolerance = config.check("sync_tolerance", yarp::os::Value(0.01)).asFloat64();
     if (syncTolerance < 0.0)
     {
@@ -135,6 +113,20 @@ bool DinRailMultipleImagesNWCLiveKit::open(yarp::os::Searchable& config)
     {
         return false;
     }
+
+    // A client only needs to receive the tracks, and to send the RPC
+    const auto connection = dinrail::livekit_token::readConnection(config,
+                                                                   "",
+                                                                   {.canSubscribe = true,
+                                                                    .canPublish = false,
+                                                                    .canPublishData = true});
+    if (!connection)
+    {
+        return false;
+    }
+    const std::string& url = connection->url;
+    const std::string& token = connection->token;
+    const std::string& roomName = connection->roomName;
 
     std::shared_ptr<IRoom> room = m_roomFactory();
     if (!room)

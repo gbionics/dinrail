@@ -66,8 +66,7 @@ std::optional<ParsedUrl> parseUrl(const std::string& url)
 
 bool isLoopback(const std::string& host)
 {
-    return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
-           || host == "0.0.0.0";
+    return dinrail::livekit_token::isLocalHost(host);
 }
 
 // Host of a "Host" header of HTTP, without the port
@@ -288,28 +287,19 @@ bool DinRailMultipleImagesWebViewer::open(yarp::os::Searchable& config)
     impl.publicUrl = readString(config, "public_url", nullptr, "");
     impl.roomName = readString(config, "room_name", nullptr, "dinrail");
     impl.serverIdentity = readString(config, "server_identity", nullptr, "robot");
-    impl.apiKey = readString(config, "api_key", "LIVEKIT_API_KEY", "");
-    impl.apiSecret = readString(config, "api_secret", "LIVEKIT_API_SECRET", "");
     const auto parsedUrl = parseUrl(impl.url);
     if (!parsedUrl)
     {
         yCError(MULTIPLEIMAGES_WEB) << "The parameter 'url' is not valid:" << impl.url;
         return false;
     }
-    if (impl.apiKey.empty() && impl.apiSecret.empty() && isLoopback(parsedUrl->host))
+    const auto credentials = dinrail::livekit_token::readCredentials(config, impl.url);
+    if (!credentials)
     {
-        yCWarning(MULTIPLEIMAGES_WEB) << "No api_key and api_secret: using the defaults of "
-                                         "'livekit-server --dev'";
-        impl.apiKey = "devkey";
-        impl.apiSecret = "secret";
-    }
-    if (impl.apiKey.empty() || impl.apiSecret.empty())
-    {
-        yCError(MULTIPLEIMAGES_WEB) << "The parameters 'api_key' and 'api_secret' (or the "
-                                       "environment variables LIVEKIT_API_KEY and "
-                                       "LIVEKIT_API_SECRET) are required to create the tokens";
         return false;
     }
+    impl.apiKey = credentials->apiKey;
+    impl.apiSecret = credentials->apiSecret;
 
     const double tokenValidity = config.check("token_validity", yarp::os::Value(600.0)).asFloat64();
     impl.depthMin = config.check("depth_min", yarp::os::Value(200.0)).asFloat64();

@@ -56,6 +56,20 @@ public:
         return m_rooms;
     }
 
+    void recordToken(const std::string& identity, const std::string& token)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_tokens[identity] = token;
+    }
+
+    /** Token used by the participant to connect, empty if it never did. */
+    std::string tokenOf(const std::string& identity) const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto it = m_tokens.find(identity);
+        return it == m_tokens.end() ? std::string() : it->second;
+    }
+
     std::string registerTrack(const std::string& owner, const std::string& name, bool video)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -95,6 +109,7 @@ private:
     mutable std::mutex m_mutex;
     std::vector<MockRoom*> m_rooms;
     std::vector<TrackInfo> m_tracks;
+    std::map<std::string, std::string> m_tokens;
     int m_counter{0};
 };
 
@@ -115,9 +130,10 @@ public:
     }
 
     bool connect(const std::string&,
-                 const std::string&,
+                 const std::string& token,
                  dinrail::livekit_transport::RoomEvents events) override
     {
+        m_hub.recordToken(m_identity, token);
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_events = std::move(events);

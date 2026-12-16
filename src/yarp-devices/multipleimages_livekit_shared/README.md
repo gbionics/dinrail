@@ -19,22 +19,29 @@ bandwidth can be tuned separately for each of them.
 
 | Parameter name       | Type   | Units   | Default Value   | Required | Description                                                                                          |
 |:---------------------|:------:|:-------:|:---------------:|:--------:|:-----------------------------------------------------------------------------------------------------|
-| url                  | string | -       | `LIVEKIT_URL`   | Yes (*)  | URL of the LiveKit server, for example `ws://localhost:7880`                                         |
-| token                | string | -       | `LIVEKIT_TOKEN` | Yes (*)  | Access token of the server participant, that determines the room and the identity of the server      |
-| room_name            | string | -       | -               | No       | If set, the device fails to open if the room of the token has a different name                      |
+| url                  | string | -       | `LIVEKIT_URL`   | No       | URL of the LiveKit server, default `ws://127.0.0.1:7880`                                             |
+| token                | string | -       | `LIVEKIT_TOKEN` | No (*)   | Access token of the server participant, that determines the room and the identity of the server      |
+| api_key              | string | -       | `LIVEKIT_API_KEY` | No (*) | API key used to create the token if `token` is not set                                               |
+| api_secret           | string | -       | `LIVEKIT_API_SECRET` | No (*) | API secret used to create the token if `token` is not set                                         |
+| identity             | string | -       | `robot`         | No       | Identity of the server in the token that is created                                                  |
+| room_name            | string | -       | `dinrail`       | No       | Room of the token that is created. Otherwise, if set, the device fails to open if the room of the token is different |
 | period               | double | s       | 0.033           | No       | Period of the thread that reads the images, and so the highest rate that a client can request        |
 | max_clients          | int    | -       | 4               | No       | Maximum number of clients at the same time                                                           |
 | max_total_pixel_rate | double | pixel/s | 0 (no limit)    | No       | Maximum sum, over all the clients and images, of `width * height * fps`                              |
 
-(*) If the parameter is missing, the environment variable in the default value column is used.
+(*) If the parameter is missing, the environment variable in the default value column is used. Either
+the token or the API key and secret are required, see [Authentication](#authentication).
 
 ## Parameters of dr_multipleimages_nwc_livekit
 
 | Parameter name  | Type   | Units | Default Value   | Required | Description                                                                              |
 |:----------------|:------:|:-----:|:---------------:|:--------:|:-----------------------------------------------------------------------------------------|
-| url             | string | -     | `LIVEKIT_URL`   | Yes (*)  | URL of the LiveKit server                                                                |
-| token           | string | -     | `LIVEKIT_TOKEN` | Yes (*)  | Access token of the client. Its identity must be unique in the room                      |
-| room_name       | string | -     | -               | No       | If set, the device fails to open if the room of the token has a different name          |
+| url             | string | -     | `LIVEKIT_URL`   | No       | URL of the LiveKit server, default `ws://127.0.0.1:7880`                                 |
+| token           | string | -     | `LIVEKIT_TOKEN` | No (*)   | Access token of the client. Its identity must be unique in the room                      |
+| api_key         | string | -     | `LIVEKIT_API_KEY` | No (*) | API key used to create the token if `token` is not set                                   |
+| api_secret      | string | -     | `LIVEKIT_API_SECRET` | No (*) | API secret used to create the token if `token` is not set                             |
+| identity        | string | -     | `client-<random>` | No     | Identity of the client in the token that is created. It must be unique in the room       |
+| room_name       | string | -     | `dinrail`       | No       | Room of the token that is created. Otherwise, if set, the device fails to open if the room of the token is different |
 | server_identity | string | -     | -               | Yes      | Identity of the participant running `dr_multipleimages_nws_livekit`                      |
 | sync_tolerance  | double | s     | 0.01            | No       | Maximum difference between the stamps of two images to consider them synchronized       |
 | images          | group  | -     | -               | Yes      | One subgroup for each requested image, named as the image                                |
@@ -110,10 +117,20 @@ clients that must not see each other.
 
 ## Authentication
 
-The devices use the token that they are given, and they do not generate one. The tokens must be created by
+The devices use the token that they are given (`token` or `LIVEKIT_TOKEN`). Tokens can be created by
 a trusted service with the API key and secret of the LiveKit server, for example with
 `lk token create --join --room my-room -i robot --grant '{"canPublish":true,"canPublishData":true,"canSubscribe":true}'`.
+
+As a convenience, if there is no token, the devices create one themselves (valid for 24 hours to join) from
+`api_key` and `api_secret` (or `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET`). This is meant for
+trusted machines: the secret must not be given to untrusted ones. If the server is on this machine
+(`localhost`, `127.0.0.1`...) and no credentials are given, the ones of `livekit-server --dev`
+(`devkey` and `secret`) are used, with a warning, so the devices work out of the box with it.
+
 The server and each client need a different identity, and all of them need to publish and subscribe.
+See [livekit_camera_nws.xml](../../yarp-tools/dinrail-runner/examples/livekit_camera_nws.xml) and
+[livekit_camera_nwc_viewer.xml](../../yarp-tools/dinrail-runner/examples/livekit_camera_nwc_viewer.xml)
+for an example of a robot and of a client with a web viewer.
 
 ## Building and testing
 

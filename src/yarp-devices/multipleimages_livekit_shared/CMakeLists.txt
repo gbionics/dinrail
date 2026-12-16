@@ -5,11 +5,14 @@
 
 find_package(OpenCV 5 REQUIRED COMPONENTS core imgproc)
 find_package(nlohmann_json REQUIRED)
+find_package(OpenSSL REQUIRED)
 
 add_library(dinrail-multipleimages-livekit STATIC
     ImageStreamTransform.cpp
     ImageStreamTransform.h
     LiveKitSdkTransport.cpp
+    LiveKitToken.cpp
+    LiveKitToken.h
     LiveKitTransport.cpp
     LiveKitTransport.h
     MultipleImagesLiveKitProtocol.cpp
@@ -29,6 +32,7 @@ target_link_libraries(dinrail-multipleimages-livekit
         opencv_core
         opencv_imgproc
         nlohmann_json::nlohmann_json
+        OpenSSL::Crypto
         YARP::YARP_os
 )
 

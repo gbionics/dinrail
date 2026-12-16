@@ -36,14 +36,18 @@
  *
  * | Parameter name  | Type   | Units | Default Value   | Required | Description                                                                                       |
  * |:---------------:|:------:|:-----:|:---------------:|:--------:|:-------------------------------------------------------------------------------------------------:|
- * | url             | string | -     | `LIVEKIT_URL`   | Yes (*)  | URL of the LiveKit server, for example `ws://localhost:7880`                                      |
- * | token           | string | -     | `LIVEKIT_TOKEN` | Yes (*)  | Access token of this participant. The identity in the token must be unique in the room            |
- * | room_name       | string | -     | -               | No       | If set, the device fails to open if the room of the token has a different name                    |
+ * | url             | string | -     | `LIVEKIT_URL`   | No       | URL of the LiveKit server, default `ws://127.0.0.1:7880`                                          |
+ * | token           | string | -     | `LIVEKIT_TOKEN` | No (*)   | Access token of this participant. The identity in the token must be unique in the room            |
+ * | api_key         | string | -     | `LIVEKIT_API_KEY`| No (*)  | API key used to create the token if `token` is not set                                            |
+ * | api_secret      | string | -     | `LIVEKIT_API_SECRET`| No (*) | API secret used to create the token if `token` is not set                                       |
+ * | identity        | string | -     | `client-<random>`| No      | Identity of the client in the token that is created. It must be unique in the room                |
+ * | room_name       | string | -     | `dinrail`       | No       | Room of the token that is created. Otherwise, if set, the device fails to open if the room of the token is different |
  * | server_identity | string | -     | -               | Yes      | Identity of the participant running `dr_multipleimages_nws_livekit`                               |
  * | sync_tolerance  | double | s     | 0.01            | No       | Maximum difference between the stamps of two images to consider them synchronized                 |
  * | images          | group  | -     | -               | Yes      | One subgroup for each requested image, named as the image, see below                              |
  *
- * (*) If the parameter is missing, the environment variable in the default value column is used.
+ * (*) If the parameter is missing, the environment variable in the default value column is used. The
+ * token is created if it is missing, see the README.
  *
  * Each subgroup of `images` has the following parameters:
  *

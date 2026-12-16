@@ -779,6 +779,64 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Rejections", "[yarp::dev]")
     }
 }
 
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Tokens", "[yarp::dev]")
+{
+    yarp::os::Network network;
+    mock::MockHub hub;
+    const auto isJwt
+        = [](const std::string& token) { return std::count(token.begin(), token.end(), '.') == 2; };
+    const auto openServer
+        = [&](DinRailMultipleImagesNWSLiveKit& server, const std::string& params) {
+              server.setRoomFactory([&] { return std::make_unique<mock::MockRoom>(hub, "robot"); });
+              yarp::os::Property config;
+              config.fromString(params);
+              return server.open(config);
+          };
+
+    SECTION("The token is created from the credentials")
+    {
+        DinRailMultipleImagesNWSLiveKit server;
+        REQUIRE(openServer(server, "(url ws://livekit.example) (api_key key) (api_secret secret)"));
+        CHECK(isJwt(hub.tokenOf("robot")));
+        server.close();
+    }
+
+    SECTION("The development credentials are used for a local server")
+    {
+        DinRailMultipleImagesNWSLiveKit server;
+        REQUIRE(openServer(server, "(url ws://127.0.0.1:7880)"));
+        CHECK(isJwt(hub.tokenOf("robot")));
+        server.close();
+    }
+
+    SECTION("The given token is used as it is")
+    {
+        DinRailMultipleImagesNWSLiveKit server;
+        REQUIRE(openServer(server, "(url ws://livekit.example) (token given_token)"));
+        CHECK(hub.tokenOf("robot") == "given_token");
+        server.close();
+    }
+
+    SECTION("No credentials for a remote server")
+    {
+        DinRailMultipleImagesNWSLiveKit server;
+        CHECK_FALSE(openServer(server, "(url ws://livekit.example)"));
+        CHECK(hub.tokenOf("robot").empty());
+    }
+
+    SECTION("The client creates its token")
+    {
+        Setup setup;
+        auto client = std::make_unique<DinRailMultipleImagesNWCLiveKit>();
+        client->setRoomFactory([&] { return std::make_unique<mock::MockRoom>(setup.hub, "c"); });
+        yarp::os::Property config;
+        config.fromString("(images (rgb (fps 10))) (room_name test_room) (url ws://127.0.0.1:7880) "
+                          "(identity c) (server_identity robot)");
+        REQUIRE(client->open(config));
+        CHECK(isJwt(setup.hub.tokenOf("c")));
+    }
+}
+
 TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Reconnection", "[yarp::dev]")
 {
     Setup setup;

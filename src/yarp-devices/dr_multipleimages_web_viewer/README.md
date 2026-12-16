@@ -26,6 +26,12 @@ The page shows a card for each image of the camera, with its state (`valid`, `no
 each image on and off: images that are off are not read, rendered or sent to that browser. DEPTH16
 images are shown with colors (near is warm, far is cold, black has no measurement).
 
+To show the images of a remote robot, attach the viewer to a `dr_multipleimages_nwc_livekit`, as in
+[livekit_camera_nwc_viewer.xml](../../yarp-tools/dinrail-runner/examples/livekit_camera_nwc_viewer.xml)
+(the robot runs [livekit_camera_nws.xml](../../yarp-tools/dinrail-runner/examples/livekit_camera_nws.xml)).
+Then the viewer, the client and the server are three participants of the same room, so their
+identities must be different: set `server_identity` of the viewer to something other than `robot`.
+
 ## Parameters
 
 | Parameter name       | Type   | Units   | Default Value                            | Required | Description                                                                                     |

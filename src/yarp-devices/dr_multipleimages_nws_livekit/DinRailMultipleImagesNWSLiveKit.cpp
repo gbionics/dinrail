@@ -5,6 +5,8 @@
 
 #include "MultipleImagesLiveKitProtocol.h"
 
+#include "LiveKitToken.h"
+
 #include <yarp/dev/PolyDriver.h>
 #include <yarp/os/LogComponent.h>
 #include <yarp/os/LogStream.h>
@@ -12,7 +14,6 @@
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
-#include <cstdlib>
 #include <numeric>
 
 namespace
@@ -21,18 +22,6 @@ YARP_LOG_COMPONENT(MULTIPLEIMAGES_NWS, "dinrail.devices.dr_multipleimages_nws_li
 
 using namespace dinrail::livekit_transport;
 using namespace dinrail::multipleimages_livekit;
-
-std::string readParameterOrEnvironment(yarp::os::Searchable& config,
-                                       const char* parameter,
-                                       const char* environmentVariable)
-{
-    if (config.check(parameter))
-    {
-        return config.find(parameter).asString();
-    }
-    const char* value = std::getenv(environmentVariable);
-    return value != nullptr ? value : "";
-}
 
 std::uint64_t toMicroseconds(const dinrail::Stamp& stamp)
 {
@@ -95,18 +84,18 @@ bool DinRailMultipleImagesNWSLiveKit::open(yarp::os::Searchable& config)
         m_stopWorker = false;
     }
 
-    const std::string url = readParameterOrEnvironment(config, "url", "LIVEKIT_URL");
-    const std::string token = readParameterOrEnvironment(config, "token", "LIVEKIT_TOKEN");
-    if (url.empty() || token.empty())
+    const auto connection = dinrail::livekit_token::readConnection(config,
+                                                                   "robot",
+                                                                   {.canSubscribe = true,
+                                                                    .canPublish = true,
+                                                                    .canPublishData = true});
+    if (!connection)
     {
-        yCError(MULTIPLEIMAGES_NWS) << "The parameters 'url' and 'token' are required, or they "
-                                       "must be set in the environment variables LIVEKIT_URL "
-                                       "and LIVEKIT_TOKEN";
         return false;
     }
-    const std::string roomName = config.check("room_name") ? config.find("room_name").asString()
-                                                           : "";
-
+    const std::string& url = connection->url;
+    const std::string& token = connection->token;
+    const std::string& roomName = connection->roomName;
     m_period = config.check("period", yarp::os::Value(0.033)).asFloat64();
     if (m_period <= 0.0)
     {
