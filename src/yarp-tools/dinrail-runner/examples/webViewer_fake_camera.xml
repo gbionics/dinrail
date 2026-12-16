@@ -24,6 +24,8 @@
         <param name="port">8080</param>
         <!-- Use 0.0.0.0 to open the page from another computer, there is no authentication -->
         <param name="bind_address">127.0.0.1</param>
+        <!-- Maximum rate of the images, and the highest that a browser can request -->
+        <param name="fps">30</param>
 
         <action phase="startup" level="5" type="attach">
             <param name="device">camera</param>

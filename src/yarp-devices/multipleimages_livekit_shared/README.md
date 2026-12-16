@@ -25,7 +25,7 @@ bandwidth can be tuned separately for each of them.
 | api_secret           | string | -       | `LIVEKIT_API_SECRET` | No (*) | API secret used to create the token if `token` is not set                                         |
 | identity             | string | -       | `robot`         | No       | Identity of the server in the token that is created                                                  |
 | room_name            | string | -       | `dinrail`       | No       | Room of the token that is created. Otherwise, if set, the device fails to open if the room of the token is different |
-| period               | double | s       | 0.033           | No       | Period of the thread that reads the images, and so the highest rate that a client can request        |
+| fps                  | double | Hz      | 30              | No       | Maximum rate of the images: the rate at which they are read, and the highest that a client can request |
 | max_clients          | int    | -       | 4               | No       | Maximum number of clients at the same time                                                           |
 | max_total_pixel_rate | double | pixel/s | 0 (no limit)    | No       | Maximum sum, over all the clients and images, of `width * height * fps`                              |
 
@@ -43,7 +43,7 @@ the token or the API key and secret are required, see [Authentication](#authenti
 | identity        | string | -     | `client-<random>` | No     | Identity of the client in the token that is created. It must be unique in the room       |
 | room_name       | string | -     | `dinrail`       | No       | Room of the token that is created. Otherwise, if set, the device fails to open if the room of the token is different |
 | server_identity | string | -     | -               | Yes      | Identity of the participant running `dr_multipleimages_nws_livekit`                      |
-| fps             | double | Hz    | max of the server | No     | Rate of all the images, at most `1/period` of the server. Without it, the server sends at `1/period` |
+| fps             | double | Hz    | `fps` of the server | No   | Rate of all the images, at most the `fps` of the server. Without it, the server sends at its `fps` |
 | sync_tolerance  | double | s     | 0.01            | No       | Maximum difference between the stamps of two images to consider them synchronized       |
 | images          | group  | -     | -               | Yes      | One subgroup for each requested image, named as the image                                |
 
@@ -73,7 +73,7 @@ For example, in a `yarprobotinterface` xml file:
 
 * The client sends its request to the server with a LiveKit RPC. The server rejects the whole request,
   and the client fails to open, if an image does not exist or it is not available yet, if the size is
-  larger than the native one, if the rate is higher than `1/period`, or if `max_clients` or
+  larger than the native one, if the rate is higher than the `fps` of the server, or if `max_clients` or
   `max_total_pixel_rate` would be exceeded. The request cannot be changed while the device is open.
 * The server crops each image to the aspect ratio of the requested size (symmetrically), and resizes it
   (with nearest neighbour interpolation for the depth, not to create measurements). The intrinsics

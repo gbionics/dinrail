@@ -262,7 +262,7 @@ TEST_CASE("dev::DinRailMultipleImagesWebViewerTest::WebApplication", "[yarp::dev
         CHECK(response->get_header_value("Cache-Control") == "no-store");
         const json body = json::parse(response->body);
         CHECK(body.at("attached") == true);
-        CHECK(body.at("max_fps").get<double>() == Catch::Approx(1.0 / 0.033));
+        CHECK(body.at("max_fps").get<double>() == Catch::Approx(30.0));
         CHECK(body.at("stamp_ns") == 2'000'000'000);
         REQUIRE(body.at("images").size() == 2);
         const json& rgb = body.at("images").at(0);
@@ -484,5 +484,5 @@ TEST_CASE("dev::DinRailMultipleImagesWebViewerTest::Parameters", "[yarp::dev]")
     CHECK_FALSE(opens("(depth_min 500) (depth_max 100)"));
     CHECK_FALSE(opens("(depth_min -1)"));
     CHECK_FALSE(opens("(bind_address \"\")"));
-    CHECK_FALSE(opens("(period 0)"));
+    CHECK_FALSE(opens("(fps 0)"));
 }

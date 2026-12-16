@@ -58,7 +58,7 @@ public:
         config.put("url", "ws://mock");
         config.put("token", "mock_token");
         config.put("room_name", "test_room");
-        config.put("period", 0.033);
+        config.put("fps", 30.0);
         if (!m_server.open(config) || !m_server.attach(&m_camera.driver()))
         {
             return false;
@@ -206,7 +206,7 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::LocalServer", "[.livekit_serve
     yarp::os::Property serverConfig;
     serverConfig.put("url", url);
     serverConfig.put("token", serverToken);
-    serverConfig.put("period", 0.05);
+    serverConfig.put("fps", 20.0);
     REQUIRE(server.open(serverConfig));
     REQUIRE(server.attach(&camera.driver()));
 
@@ -675,7 +675,7 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::SourceDescription", "[yarp::de
 
     const auto description = setup.server().describeSource();
     REQUIRE(description.attached);
-    CHECK(description.maxFps == Catch::Approx(1.0 / 0.033));
+    CHECK(description.maxFps == Catch::Approx(30.0));
     CHECK(description.stamp.time == setup.cameraTime());
     REQUIRE(description.images.size() == 2);
     CHECK(description.images[0].name == "rgb");

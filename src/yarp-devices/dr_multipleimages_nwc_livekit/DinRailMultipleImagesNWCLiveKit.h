@@ -44,7 +44,7 @@
  * | identity        | string | -     | `client-<random>`| No      | Identity of the client in the token that is created. It must be unique in the room                |
  * | room_name       | string | -     | `dinrail`       | No       | Room of the token that is created. Otherwise, if set, the device fails to open if the room of the token is different |
  * | server_identity | string | -     | -               | Yes      | Identity of the participant running `dr_multipleimages_nws_livekit`                               |
- * | fps             | double | Hz    | max of the server | No     | Rate of all the images, at most the one of the server. They are sent together, from the same acquisition |
+ * | fps             | double | Hz    | `fps` of the server | No   | Rate of all the images, at most the `fps` of the server. They are sent together, from the same acquisition |
  * | sync_tolerance  | double | s     | 0.01            | No       | Maximum difference between the stamps of two images to consider them synchronized                 |
  * | images          | group  | -     | -               | Yes      | One subgroup for each requested image, named as the image, see below                              |
  *

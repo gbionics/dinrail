@@ -96,12 +96,13 @@ bool DinRailMultipleImagesNWSLiveKit::open(yarp::os::Searchable& config)
     const std::string& url = connection->url;
     const std::string& token = connection->token;
     const std::string& roomName = connection->roomName;
-    m_period = config.check("period", yarp::os::Value(0.033)).asFloat64();
-    if (m_period <= 0.0)
+    const double maxFps = config.check("fps", yarp::os::Value(30.0)).asFloat64();
+    if (maxFps <= 0.0)
     {
-        yCError(MULTIPLEIMAGES_NWS) << "Parameter 'period' must be positive, got" << m_period;
+        yCError(MULTIPLEIMAGES_NWS) << "Parameter 'fps' must be positive, got" << maxFps;
         return false;
     }
+    m_period = 1.0 / maxFps;
     const int maxClients = config.check("max_clients", yarp::os::Value(4)).asInt32();
     if (maxClients <= 0)
     {
@@ -581,7 +582,8 @@ std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& 
     const double maxFps = (1.0 / m_period) * (1.0 + 1e-6);
     if (request.fps < 0.0 || request.fps > maxFps)
     {
-        return reject(dinrail::StatusCode::InvalidArgument, "The rate must be in (0, 1/period]");
+        return reject(dinrail::StatusCode::InvalidArgument,
+                      "The rate must be positive and not higher than the maximum one");
     }
     Client client;
     // A rate of 0 means the maximum one

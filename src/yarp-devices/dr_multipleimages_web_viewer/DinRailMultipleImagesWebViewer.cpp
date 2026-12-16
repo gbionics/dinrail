@@ -324,7 +324,7 @@ bool DinRailMultipleImagesWebViewer::open(yarp::os::Searchable& config)
     streamerConfig.put("url", impl.url);
     streamerConfig.put("token", streamerToken);
     streamerConfig.put("room_name", impl.roomName);
-    streamerConfig.put("period", config.check("period", yarp::os::Value(0.033)).asFloat64());
+    streamerConfig.put("fps", config.check("fps", yarp::os::Value(30.0)).asFloat64());
     streamerConfig.put("max_clients", config.check("max_clients", yarp::os::Value(8)).asInt32());
     streamerConfig.put("max_total_pixel_rate",
                        config.check("max_total_pixel_rate", yarp::os::Value(0.0)).asFloat64());

@@ -46,7 +46,7 @@ identities must be different: set `server_identity` of the viewer to something o
 | api_key              | string | -       | `LIVEKIT_API_KEY`                        | Yes (*)  | API key of the LiveKit server, to create the tokens                                             |
 | api_secret           | string | -       | `LIVEKIT_API_SECRET`                     | Yes (*)  | API secret of the LiveKit server, to sign the tokens. It is never sent to the browsers          |
 | token_validity       | double | s       | 600                                      | No       | Time in which the token of a browser can be used to join the room                               |
-| period               | double | s       | 0.033                                    | No       | Period of the thread that reads the images, it limits the rate of the browsers                  |
+| fps                  | double | Hz      | 30                                       | No       | Maximum rate of the images, it limits the rate of the browsers                                  |
 | max_clients          | int    | -       | 8                                        | No       | Maximum number of browsers at the same time                                                     |
 | max_total_pixel_rate | double | pixel/s | 0 (no limit)                             | No       | Maximum sum, over all the browsers and images, of `width * height * fps`                        |
 | depth_min            | double | mm      | 200                                      | No       | Nearest distance of the colors used for the depth images                                        |

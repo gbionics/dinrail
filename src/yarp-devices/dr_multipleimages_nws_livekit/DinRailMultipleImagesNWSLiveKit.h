@@ -49,7 +49,7 @@
  * | api_secret           | string | -      | `LIVEKIT_API_SECRET`| No (*) | API secret used to create the token if `token` is not set                                                 |
  * | identity             | string | -      | `robot`        | No       | Identity of the server in the token that is created                                                          |
  * | room_name            | string | -      | `dinrail`      | No       | Room of the token that is created. Otherwise, if set, the device fails to open if the room of the token is different |
- * | period               | double | s      | 0.033          | No       | Period of the thread that reads the images. It is also the highest rate that a client can request           |
+ * | fps                  | double | Hz     | 30             | No       | Maximum rate of the images: the rate at which the images are read, and the highest that a client can request |
  * | max_clients          | int    | -      | 4              | No       | Maximum number of clients streaming at the same time                                                         |
  * | max_total_pixel_rate | double | pixel/s| 0 (no limit)   | No       | Maximum sum, over all the clients and images, of `width * height * fps`                                      |
  *
@@ -60,7 +60,7 @@
  * a request is accepted. See the README for the details and the wire protocol.
  *
  * A request that cannot be satisfied (unknown image, image not available yet, resolution larger
- * than the native one, rate higher than `1/period`, or a limit exceeded) is rejected as a whole.
+ * than the native one, rate higher than `fps`, or a limit exceeded) is rejected as a whole.
  *
  * The images are streamed as follows:
  * - BGR8 and BGRA8 images use a video track named `<client identity>/<image name>`;

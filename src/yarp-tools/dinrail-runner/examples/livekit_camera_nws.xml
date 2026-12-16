@@ -27,6 +27,8 @@
         <param name="room_name">dinrail</param>
         <!-- Identity of the server, that the clients use as server_identity -->
         <param name="identity">robot</param>
+        <!-- Maximum rate of the images, and the highest that a client can request -->
+        <param name="fps">30</param>
 
         <action phase="startup" level="5" type="attach">
             <param name="device">camera</param>
