@@ -86,9 +86,10 @@
  * The device fails to open if the server rejects the request. If the connection is lost, or
  * the server restarts, the request is sent again as soon as possible.
  *
- * The depth images are received in independent chunks over lossy data tracks (`lossless`), so some of
- * them can be lost. A depth image is used only when all its chunks were received, otherwise it is
- * discarded (with a warning) and the previous one stays the most recent.
+ * A lossless depth image is received as a reliable message, so it is complete. If the link is not
+ * fast enough (about 8 MB/s of compressed depth in the tests on localhost), the server skips images
+ * and the rate is lower than the requested one. An image that is incomplete anyway is discarded (with a
+ * warning) and the previous one stays the most recent.
  *
  * With the encoding `lossy` the depth image is packed in a video track, see DepthPacking: the frames
  * arrive at the constant rate that was requested, but the depth has an error that depends on the

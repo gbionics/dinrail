@@ -636,7 +636,7 @@ encodeDepthChunks(const Stamp& stamp, const cv::Mat& image, std::size_t maxChunk
         }
 
         std::vector<std::uint8_t> chunk;
-        chunk.reserve(maxChunkSize);
+        chunk.reserve(std::min(maxChunkSize, 2 * total + kDepthChunkHeaderSize + 16));
         putU32(chunk, static_cast<std::uint32_t>(stamp.sequenceNumber));
         putU64(chunk, stampTimeUs(stamp));
         putU32(chunk, static_cast<std::uint32_t>(depth.cols));

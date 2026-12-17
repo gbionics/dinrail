@@ -233,7 +233,7 @@ public:
     }
 
     std::unique_ptr<dinrail::livekit_transport::IDataTrackPublisher>
-    publishDataTrack(const std::string& name) override
+    publishDataTrack(const std::string& name, const std::string&) override
     {
         return std::make_unique<DataPublisher>(*this, name);
     }

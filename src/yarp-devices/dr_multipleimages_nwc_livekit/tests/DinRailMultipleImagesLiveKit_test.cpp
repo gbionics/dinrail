@@ -273,8 +273,10 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::LossyDepthReport", "[.livekit_
 {
     // Manual measurement with the real LiveKit SDK and `livekit-server --dev`, with the default
     // tokens. LOSSY_WIDTH, LOSSY_HEIGHT, LOSSY_BITRATE (kbps, 0 for the default of the server) and
-    // LOSSY_SECONDS can be set, and so can LOSSY_CODEC (vp8, vp9, h264, h265 or av1). It prints the
-    // rate and the error of the received depth.
+    // LOSSY_SECONDS can be set, and so can LOSSY_CODEC (vp8, vp9, h264, h265 or av1), LOSSY_FPS and
+    // LOSSY_ENCODING (`lossy` or `lossless`). It prints the rate and the error of the received
+    // depth. To measure with the server and the client in different processes, as it happens in
+    // practice, run it twice with LOSSY_ROLE set to `server` and to `client`.
     const auto number = [](const char* name, int fallback) {
         const char* value = std::getenv(name);
         return value != nullptr ? std::atoi(value) : fallback;
@@ -395,12 +397,26 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::LossyDepthReport", "[.livekit_
     {
         serverConfig.put("video_codec", codec);
     }
-    REQUIRE(server.open(serverConfig));
-    REQUIRE(server.attach(&camera.driver()));
+    const char* roleEnv = std::getenv("LOSSY_ROLE");
+    const std::string role = roleEnv != nullptr ? roleEnv : "both";
+    if (role != "client")
+    {
+        REQUIRE(server.open(serverConfig));
+        REQUIRE(server.attach(&camera.driver()));
+    }
+    if (role == "server")
+    {
+        std::this_thread::sleep_for(std::chrono::seconds(seconds + 16));
+        server.close();
+        return;
+    }
 
     DinRailMultipleImagesNWCLiveKit client;
     yarp::os::Property clientConfig;
-    clientConfig.fromString("(fps 30) (images (depth (encoding lossy)))");
+    const char* encoding = std::getenv("LOSSY_ENCODING");
+    clientConfig.fromString("(fps " + std::to_string(number("LOSSY_FPS", 30))
+                            + ") (images (depth (encoding "
+                            + std::string(encoding != nullptr ? encoding : "lossy") + ")))");
     clientConfig.put("url", "ws://127.0.0.1:7880");
     clientConfig.put("server_identity", "robot");
     REQUIRE(client.open(clientConfig));
@@ -1258,7 +1274,7 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::StampsTravelWithTheImages", "[
         return encode(reply);
     });
     auto rgbTrack = server.publishVideoTrack("c/rgb", 4, 4, 10.0);
-    auto depthTrack = server.publishDataTrack("c/depth/depth");
+    auto depthTrack = server.publishDataTrack("c/depth/depth", "c");
     const auto sendRgb = [&](std::chrono::microseconds time, int sequence, std::uint8_t value) {
         const std::vector<std::uint8_t> rgba(4 * 4 * 4, value);
         rgbTrack->pushFrame(rgba.data(), 4, 4, {sequence, static_cast<std::uint64_t>(time.count())});

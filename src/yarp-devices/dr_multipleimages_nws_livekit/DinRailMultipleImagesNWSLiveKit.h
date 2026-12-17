@@ -52,7 +52,6 @@
  * | room_name            | string | -      | `dinrail`      | No       | Room of the token that is created. Otherwise, if set, the device fails to open if the room of the token is different |
  * | fps                  | double | Hz     | 30             | No       | Maximum rate of the images: the rate at which the images are read, and the highest that a client can request |
  * | max_clients          | int    | -      | 4              | No       | Maximum number of clients streaming at the same time                                                         |
- * | depth_chunk_size     | int    | bytes  | 16000          | No       | Maximum size of the chunks in which the depth images are sent, see below                                     |
  * | video_codec          | string | -      | (SDK default)   | No      | Codec of the video tracks (RGB, colormap and `lossy` depth images): `vp8`, `vp9`, `h264`, `h265` or `av1`. A client can choose another one for each image |
  * | packing_threads      | int    | -      | 0 (OpenCV)     | No       | Maximum number of threads used to pack the depth images of the clients that request `lossy`: 0 lets OpenCV choose (usually all the cores), 1 uses the calling thread |
  * | depth_video_bitrate  | int    | kbit/s | 0 (automatic)  | No       | Bitrate of each depth image that a client requests as `lossy` (packed in a video). 0 is 0.35 bit per pixel at the rate of the client |
@@ -69,22 +68,22 @@
  *
  * The images are streamed as follows:
  * - BGR8 and BGRA8 images use a video track named `<client identity>/<image name>`;
- * - DEPTH16 images use a data track named `<client identity>/<image name>/depth`, with the
- *   losslessly compressed 16-bit values, split in independent chunks, see
- *   `MultipleImagesLiveKitProtocol.h`. The data tracks are lossy, and the frames are dropped when
- *   too many are sent together: the chunks of an image are spread over the period of the images,
- *   and an image is skipped if the previous one has not been sent completely yet. A frame is also
- *   lost if any of its packets (about 1200 bytes) is lost, so a smaller chunk size loses less
- *   when a packet is lost, but it needs more frames;
+ * - DEPTH16 images that are sent without loss use messages named `<client identity>/<image
+ *   name>/depth`, with the losslessly compressed 16-bit values, see
+ *   `MultipleImagesLiveKitProtocol.h`. They are sent as reliable byte streams, only to the client
+ *   that asked for them, so the images that arrive are complete. The link has a limited
+ *   throughput (about 8 MB/s in the tests on localhost): if the previous image has not been sent
+ *   yet when a new one is due, the new one is skipped;
  * - every frame carries the stamp of its image.
  *
  * Video tracks are encoded by LiveKit with a lossy codec and without alpha channel.
  *
  * The tracks are named after the client, and every client subscribes only to its own, so that
  * the bandwidth of a client is not affected by the requests of the others. The LiveKit SDK does
- * not allow to restrict the subscription to a data track to a participant, so what is published
+ * not allow to restrict the subscription to a video track to a participant, so what is published
  * is visible to the participants that are allowed to subscribe by their token: use a separate room
- * for clients that must not see the images of each other.
+ * for clients that must not see the images of each other. The lossless depth images are sent only
+ * to the client that requested them.
  */
 // clang-format on
 class DinRailMultipleImagesNWSLiveKit : public yarp::dev::DeviceDriver,
@@ -276,7 +275,6 @@ private:
 
     double m_period{0.033};
     std::size_t m_maxClients{4};
-    std::size_t m_depthChunkSize{16000};
     int m_depthVideoBitrateKbps{0};
     int m_packingThreads{0};
     dinrail::livekit_transport::VideoCodec m_videoCodec{

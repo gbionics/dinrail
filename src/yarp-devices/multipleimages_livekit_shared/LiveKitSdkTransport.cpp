@@ -9,8 +9,11 @@
 #include <yarp/os/LogStream.h>
 
 #include <algorithm>
+#include <condition_variable>
+#include <deque>
 #include <exception>
 #include <mutex>
+#include <thread>
 #include <utility>
 
 namespace dinrail::livekit_transport
@@ -46,6 +49,9 @@ std::optional<livekit::VideoCodec> toSdkCodec(VideoCodec codec)
     }
     return std::nullopt;
 }
+
+// Attribute of a byte stream with the time of the message
+constexpr const char* kTimestampAttribute = "ts";
 
 class SdkVideoTrackPublisher final : public IVideoTrackPublisher
 {
@@ -150,32 +156,186 @@ private:
     std::string m_sid;
 };
 
-class SdkDataTrackPublisher final : public IDataTrackPublisher
+// The messages of a depth track are sent to a client as byte streams: unlike the data tracks of
+// LiveKit, which are lossy and in the tests carried at most 1 to 1.5 MB/s, they are reliable and
+// they reached 8 to 9 MB/s. Each message is a stream, as a stream is delivered completely or not
+// at all. Several threads send them, as the streams are slow to open one after the other.
+class SdkByteStreamPublisher final : public IDataTrackPublisher
 {
 public:
-    explicit SdkDataTrackPublisher(std::shared_ptr<livekit::LocalDataTrack> track)
-        : m_track(std::move(track))
+    // The messages that wait for a thread, and that are not sent yet, beyond which new ones are
+    // dropped: the receiver is not keeping up, and old images are no use
+    static constexpr std::size_t kMaxWaiting = 2;
+    static constexpr int kThreads = 4;
+
+    SdkByteStreamPublisher(std::shared_ptr<livekit::LocalParticipant> participant,
+                           std::string topic,
+                           std::string destination)
+        : m_participant(std::move(participant))
+        , m_topic(std::move(topic))
+        , m_destination(std::move(destination))
     {
+        for (int i = 0; i < kThreads; ++i)
+        {
+            m_workers.emplace_back([this] { run(); });
+        }
     }
 
-    ~SdkDataTrackPublisher() override
+    ~SdkByteStreamPublisher() override
     {
-        try
         {
-            m_track->unpublishDataTrack();
-        } catch (const std::exception& e)
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_stop = true;
+        }
+        m_condition.notify_all();
+        for (std::thread& worker : m_workers)
         {
-            yCWarning(LIVEKIT_TRANSPORT) << "Failed to unpublish data track:" << e.what();
+            worker.join();
         }
     }
 
     bool push(std::vector<std::uint8_t>&& payload, std::uint64_t userTimestampUs) override
     {
-        return m_track->tryPush(std::move(payload), userTimestampUs).ok();
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_queue.size() >= kMaxWaiting)
+            {
+                return false;
+            }
+            m_queue.emplace_back(std::move(payload), userTimestampUs);
+        }
+        m_condition.notify_one();
+        return true;
     }
 
 private:
-    std::shared_ptr<livekit::LocalDataTrack> m_track;
+    void run()
+    {
+        while (true)
+        {
+            std::pair<std::vector<std::uint8_t>, std::uint64_t> message;
+            {
+                std::unique_lock<std::mutex> lock(m_mutex);
+                m_condition.wait(lock, [this] { return m_stop || !m_queue.empty(); });
+                if (m_stop)
+                {
+                    return;
+                }
+                message = std::move(m_queue.front());
+                m_queue.pop_front();
+            }
+            try
+            {
+                livekit::ByteStreamWriter writer(*m_participant,
+                                                 m_topic,
+                                                 m_topic,
+                                                 {{kTimestampAttribute,
+                                                   std::to_string(message.second)}},
+                                                 "",
+                                                 message.first.size(),
+                                                 "application/octet-stream",
+                                                 {m_destination});
+                writer.write(message.first);
+                writer.close();
+            } catch (const std::exception& e)
+            {
+                yCWarning(LIVEKIT_TRANSPORT)
+                    << "Failed to send a message of" << m_topic << ":" << e.what();
+            }
+        }
+    }
+
+    std::shared_ptr<livekit::LocalParticipant> m_participant;
+    std::string m_topic;
+    std::string m_destination;
+    std::mutex m_mutex;
+    std::condition_variable m_condition;
+    std::deque<std::pair<std::vector<std::uint8_t>, std::uint64_t>> m_queue;
+    bool m_stop{false};
+    std::vector<std::thread> m_workers;
+};
+// Reads the byte streams of a topic in a thread of its own, as the handlers of the SDK must not
+// block
+class StreamWorker
+{
+public:
+    StreamWorker(std::string publisherIdentity, DataFrameHandler handler)
+        : m_publisher(std::move(publisherIdentity))
+        , m_handler(std::move(handler))
+        , m_thread([this] { run(); })
+    {
+    }
+
+    ~StreamWorker()
+    {
+        stop();
+    }
+
+    void add(std::shared_ptr<livekit::ByteStreamReader> reader, const std::string& sender)
+    {
+        if (sender != m_publisher)
+        {
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_queue.push_back(std::move(reader));
+        }
+        m_condition.notify_one();
+    }
+
+    void stop()
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_stop = true;
+        }
+        m_condition.notify_all();
+        if (m_thread.joinable() && m_thread.get_id() != std::this_thread::get_id())
+        {
+            m_thread.join();
+        }
+    }
+
+private:
+    void run()
+    {
+        while (true)
+        {
+            std::shared_ptr<livekit::ByteStreamReader> reader;
+            {
+                std::unique_lock<std::mutex> lock(m_mutex);
+                m_condition.wait(lock, [this] { return m_stop || !m_queue.empty(); });
+                if (m_stop)
+                {
+                    return;
+                }
+                reader = std::move(m_queue.front());
+                m_queue.pop_front();
+            }
+            std::vector<std::uint8_t> payload;
+            std::vector<std::uint8_t> chunk;
+            while (reader->readNext(chunk))
+            {
+                payload.insert(payload.end(), chunk.begin(), chunk.end());
+            }
+            std::optional<std::uint64_t> timestamp;
+            const auto attribute = reader->info().attributes.find(kTimestampAttribute);
+            if (attribute != reader->info().attributes.end())
+            {
+                timestamp = std::stoull(attribute->second);
+            }
+            m_handler(payload, timestamp);
+        }
+    }
+
+    std::string m_publisher;
+    DataFrameHandler m_handler;
+    std::mutex m_mutex;
+    std::condition_variable m_condition;
+    std::deque<std::shared_ptr<livekit::ByteStreamReader>> m_queue;
+    bool m_stop{false};
+    std::thread m_thread;
 };
 
 class SdkRoom final : public IRoom, private livekit::RoomDelegate
@@ -291,30 +451,16 @@ public:
         }
     }
 
-    std::unique_ptr<IDataTrackPublisher> publishDataTrack(const std::string& name) override
+    std::unique_ptr<IDataTrackPublisher>
+    publishDataTrack(const std::string& name, const std::string& destinationIdentity) override
     {
         const auto participant = localParticipant();
         if (!participant)
         {
             return nullptr;
         }
-        try
-        {
-            auto result = participant->publishDataTrack(name);
-            if (!result.ok())
-            {
-                yCError(LIVEKIT_TRANSPORT)
-                    << "Failed to publish data track" << name << ":" << result.error().message;
-                return nullptr;
-            }
-            return std::make_unique<SdkDataTrackPublisher>(std::move(result).value());
-        } catch (const std::exception& e)
-        {
-            yCError(LIVEKIT_TRANSPORT) << "Failed to publish data track" << name << ":" << e.what();
-            return nullptr;
-        }
+        return std::make_unique<SdkByteStreamPublisher>(participant, name, destinationIdentity);
     }
-
     void registerRpcHandler(const std::string& method, RpcHandler handler) override
     {
         const auto participant = localParticipant();
@@ -471,16 +617,22 @@ public:
         {
             return;
         }
-        m_dataSubscriptions.push_back(
-            m_room->addOnDataFrameCallback(publisherIdentity,
-                                           trackName,
-                                           [handler = std::move(
-                                                handler)](const std::vector<std::uint8_t>& payload,
-                                                          std::optional<std::uint64_t> timestamp) {
-                                               handler(payload, timestamp);
-                                           }));
+        auto worker = std::make_shared<StreamWorker>(publisherIdentity, std::move(handler));
+        try
+        {
+            m_room->registerByteStreamHandler(trackName,
+                                              [worker](std::shared_ptr<livekit::ByteStreamReader>
+                                                           reader,
+                                                       const std::string& sender) {
+                                                  worker->add(std::move(reader), sender);
+                                              });
+        } catch (const std::exception& e)
+        {
+            yCError(LIVEKIT_TRANSPORT) << "Failed to subscribe to" << trackName << ":" << e.what();
+            return;
+        }
+        m_streamWorkers.emplace_back(trackName, std::move(worker));
     }
-
     void unsubscribeAll() override
     {
         if (!m_room)
@@ -496,11 +648,12 @@ public:
         {
             m_room->clearOnVideoFrameCallback(identity, name);
         }
-        for (const livekit::DataFrameCallbackId id : m_dataSubscriptions)
+        for (const auto& [topic, worker] : m_streamWorkers)
         {
-            m_room->removeOnDataFrameCallback(id);
+            m_room->unregisterByteStreamHandler(topic);
+            worker->stop();
         }
-        m_dataSubscriptions.clear();
+        m_streamWorkers.clear();
     }
 
 private:
@@ -585,7 +738,7 @@ private:
 
     std::unique_ptr<livekit::Room> m_room;
     std::vector<std::pair<std::string, std::string>> m_videoSubscriptions;
-    std::vector<livekit::DataFrameCallbackId> m_dataSubscriptions;
+    std::vector<std::pair<std::string, std::shared_ptr<StreamWorker>>> m_streamWorkers;
     mutable std::mutex m_subscriptionsMutex;
     mutable std::mutex m_eventsMutex;
     RoomEvents m_events;

@@ -597,8 +597,8 @@ void DinRailMultipleImagesNWCLiveKit::discardDepth(ImageState& state, const Dept
     {
         yCWarning(MULTIPLEIMAGES_NWC)
             << "Discarded" << state.discardedDepth << "incomplete images of" << state.stream.name
-            << ": the data track cannot carry them, request a smaller size, a lower rate or the "
-               "lossy encoding";
+            << ": the link cannot carry them, request a smaller size, a lower rate or the lossy "
+               "encoding";
         state.discardedDepth = 0;
         state.lastDiscardWarning = now;
     }

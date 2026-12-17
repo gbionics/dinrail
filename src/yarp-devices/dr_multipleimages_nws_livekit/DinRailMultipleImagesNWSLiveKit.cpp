@@ -27,6 +27,9 @@ using namespace dinrail::multipleimages_livekit;
 
 // Bits per pixel of the bitrate of a depth image packed in a video, if it is not set
 constexpr double kPackedBitsPerPixel = 0.35;
+// A lossless depth image is sent as a single message, as the byte streams are reliable: this is
+// only a limit for the size of a message, that a compressed image never reaches
+constexpr std::size_t kDepthMessageSize = std::size_t{64} << 20;
 
 // Map the depth between min and max (the near values are warm) to colors, with the pixels without a
 // measurement in black. The output is a BGR image.
@@ -212,14 +215,6 @@ bool DinRailMultipleImagesNWSLiveKit::open(yarp::os::Searchable& config)
         return false;
     }
     m_maxClients = static_cast<std::size_t>(maxClients);
-    const int depthChunkSize = config.check("depth_chunk_size", yarp::os::Value(16000)).asInt32();
-    if (depthChunkSize < 100 || depthChunkSize > 60000)
-    {
-        yCError(MULTIPLEIMAGES_NWS)
-            << "Parameter 'depth_chunk_size' must be between 100 and 60000, got" << depthChunkSize;
-        return false;
-    }
-    m_depthChunkSize = static_cast<std::size_t>(depthChunkSize);
     m_packingThreads = config.check("packing_threads", yarp::os::Value(0)).asInt32();
     if (m_packingThreads < 0)
     {
@@ -430,14 +425,14 @@ void DinRailMultipleImagesNWSLiveKit::publishToClient(Client& client,
         const dinrail::Stamp stamp = sample->second.status ? m_data.stamp : sample->second.stamp;
         if (image.sentAsData())
         {
-            // The chunks of an image are spread over the period, as the data tracks drop the frames
-            // when many are sent together. If the previous image is still being sent, this one is
-            // skipped: it is better to have fewer complete images than many incomplete ones.
+            // The chunks of an image are spread over the period, so a large image does not make a
+            // burst when many are sent together. If the previous image is still being sent, this
+            // one is skipped: it is better to have fewer complete images than many incomplete ones.
             if (image.depth->pending > 0)
             {
                 continue;
             }
-            auto chunks = encodeDepthChunks(stamp, image.resized, m_depthChunkSize);
+            auto chunks = encodeDepthChunks(stamp, image.resized, kDepthMessageSize);
             if (!m_pacedDepth)
             {
                 for (std::vector<std::uint8_t>& chunk : chunks)
@@ -564,7 +559,7 @@ void DinRailMultipleImagesNWSLiveKit::publishClient(const std::string& identity,
     {
         if (specs[i].data)
         {
-            depths[i] = room->publishDataTrack(depthTrackName(identity, specs[i].name));
+            depths[i] = room->publishDataTrack(depthTrackName(identity, specs[i].name), identity);
             published = depths[i] != nullptr;
         } else
         {

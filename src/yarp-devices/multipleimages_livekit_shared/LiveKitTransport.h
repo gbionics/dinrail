@@ -86,13 +86,17 @@ public:
 };
 
 /**
- * @brief Data track published by this participant. Destroying it unpublishes the track.
+ * @brief Channel of messages from this participant to another one, in order and without loss
+ * once a message is accepted. Destroying it closes the channel.
  */
 class IDataTrackPublisher
 {
 public:
     virtual ~IDataTrackPublisher();
 
+    /**
+     * @return false if the message was dropped because the receiver is not keeping up.
+     */
     virtual bool push(std::vector<std::uint8_t>&& payload, std::uint64_t userTimestampUs) = 0;
 };
 
@@ -147,7 +151,10 @@ public:
                       double maxFramerate,
                       int maxBitrateKbps = 0,
                       VideoCodec codec = VideoCodec::Default) = 0;
-    virtual std::unique_ptr<IDataTrackPublisher> publishDataTrack(const std::string& name) = 0;
+    /** Channel of messages with the given name, that only the participant `destinationIdentity`
+     * receives. */
+    virtual std::unique_ptr<IDataTrackPublisher>
+    publishDataTrack(const std::string& name, const std::string& destinationIdentity) = 0;
     virtual void registerRpcHandler(const std::string& method, RpcHandler handler) = 0;
 
     // Subscribing side. A room does not subscribe to any track, except for the ones that it asks

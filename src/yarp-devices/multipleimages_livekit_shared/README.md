@@ -27,7 +27,6 @@ bandwidth can be tuned separately for each of them.
 | room_name            | string | -       | `dinrail`       | No       | Room of the token that is created. Otherwise, if set, the device fails to open if the room of the token is different |
 | fps                  | double | Hz      | 30              | No       | Maximum rate of the images: the rate at which they are read, and the highest that a client can request |
 | max_clients          | int    | -       | 4               | No       | Maximum number of clients at the same time                                                           |
-| depth_chunk_size     | int    | bytes   | 16000           | No       | Maximum size of the chunks in which the depth images are sent, see [Wire protocol](#wire-protocol)   |
 | video_codec          | string | -       | (SDK default)   | No       | Codec of the video tracks: `vp8`, `vp9`, `h264`, `h265` or `av1`. A client can set its own for each image, see [Codecs](#codecs) |
 | packing_threads      | int    | -       | 0 (OpenCV)      | No       | Maximum number of threads used to pack the depth images of the clients that request `lossy`: 0 lets OpenCV choose (usually all the cores), 1 uses the calling thread |
 | depth_video_bitrate  | int    | kbit/s  | 0 (automatic)   | No       | Bitrate of each depth image that a client requests as `lossy`. 0 is 0.35 bit per pixel at the rate of the client (at least 1000, at most 100000) |
@@ -120,7 +119,7 @@ For each client, identified by the identity in its token, the server publishes:
 |:------------------------------------------|:-----:|:---------------------------------------------------------------------------------|
 | `<client identity>/<image name>`          | video | BGR8 and BGRA8 images, as RGBA frames. The stamp is in the frame metadata: the sequence number in `frame_id` and the time in microseconds in `user_timestamp` |
 | `<client identity>/<image name>`          | video | DEPTH16 images that were requested as `lossy` (`"render": "packed"`), as I420 frames, see [Lossy depth](#lossy-depth). The stamp is in the frame metadata as for the other videos |
-| `<client identity>/<image name>/depth`    | data  | DEPTH16 images, in chunks: each frame has the stamp (sequence number and time in microseconds), the size of the image, and the range of pixels of the chunk, then these pixels compressed without loss with RVL, see `DepthChunk` in `MultipleImagesLiveKitProtocol.h` |
+| `<client identity>/<image name>/depth`    | byte stream | DEPTH16 images sent without loss, only to the client. Each stream is a message with the stamp (sequence number and time in microseconds), the size of the image, and the range of pixels of the message, then these pixels compressed without loss with RVL, see `DepthChunk` in `MultipleImagesLiveKitProtocol.h` |
 
 The time of the stamps has the resolution of a microsecond on the network.
 
@@ -128,21 +127,15 @@ Requests and replies of the RPC methods `dinrail.multipleimages.configure`, `.ge
 `.get_frame_names` and `.get_extrinsics` are JSON, see `MultipleImagesLiveKitProtocol.h`. Video is
 compressed by LiveKit with a lossy codec and without alpha channel.
 
-The data tracks of LiveKit are lossy, and they have two limits: the frames are dropped when many of
-them are sent together (a burst of hundreds of frames per image loses almost all of them), and a
-frame larger than a packet (about 1200 bytes) is lost if any of its packets is lost. Therefore a depth
-image is compressed without loss, split in independent chunks of at most `depth_chunk_size` bytes,
-and the chunks are spread evenly over the period of the images. If the previous image has not been
-sent completely when a new one is due, the new one is skipped: it is better to have fewer complete
-images than many incomplete ones. The client puts the chunks together: the image is used only when it is
-complete, otherwise it is discarded when the next one starts to arrive, with a warning, and the
-previous one stays the most recent (no pixel is ever invented). A
-smaller chunk size loses less when a packet is lost, but it needs more frames. Even so, the depth
-uses much more bandwidth than the video: in a local test the data tracks carried about 4 to 6 MB/s,
-so a 640x480 depth image (about 300 KB with the fake camera, less with smooth sensors) at 15 Hz was
-received complete 14 times out of 15, but at 30 Hz many images are skipped or incomplete. Choose a
-smaller size or a lower rate for the depth.
-
+A lossless depth image is sent as a reliable byte stream (a LiveKit data stream) to the client that
+requested it, so it is received complete, in a topic named after the track.
+The image is compressed with RVL and it is a single message. The throughput is still limited: if the previous image has not
+been sent when a new one is due, the new one is skipped, so the rate that a client receives can be lower
+than the requested one, and the depth needs a smaller size or rate, or the `lossy` encoding. For example,
+with the noisy synthetic scenes of `LossyDepthReport` (150 to 430 KB per 640x480 image), a client received
+29 Hz at 320x240 when requesting 30 Hz, 10 Hz at 640x480 when requesting 10 Hz, 17 Hz when requesting 30 Hz,
+and 6 to 7 Hz at 1280x720. Real depth compresses better. A client discards, with a warning, an image that
+arrives incomplete.
 The request of `configure` can have these options for an image. The NWC uses the first two, and other
 clients, such as the web page of [dr_multipleimages_web_viewer](../dr_multipleimages_web_viewer/README.md),
 use the others:
@@ -155,7 +148,7 @@ use the others:
 * An image can have `"render": "colormap"`, with an optional depth range in millimetres (`range_min` and
   `range_max`, both 0 or missing for the default 200 to 5000 mm). A DEPTH16 image is then sent as a
   color video, in the track `<client identity>/<image name>` (the reply says `bgr8`), instead of the
-  lossless data track. It is lossy, but a browser can show it.
+  lossless byte stream. It is lossy, but a browser can show it.
 * An empty list of images stops the streaming to the client, and it is accepted.
 
 The LiveKit SDK does not allow to restrict who can subscribe to the tracks of a server, so a client
@@ -164,7 +157,7 @@ clients that must not see each other.
 
 ## Lossy depth
 
-A depth image requested with `encoding lossy` travels in a video track instead of the data track, so
+A depth image requested with `encoding lossy` travels in a video track instead of a byte stream, so
 the codec of the video (with its rate control and its recovery from the loss of packets) gives a
 constant rate and a bounded bandwidth, at the price of an approximation of the depth. Unlike the lossless
 mode, no image is incomplete or skipped when the network is slow: the image is as precise as the
