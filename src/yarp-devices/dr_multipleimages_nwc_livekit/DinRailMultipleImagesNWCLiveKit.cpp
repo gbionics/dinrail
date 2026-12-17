@@ -106,6 +106,11 @@ bool DinRailMultipleImagesNWCLiveKit::parseImages(yarp::os::Searchable& config)
                 << ", it must be vp8, vp9, h264, h265 or av1";
             return false;
         }
+        if (encoding == "lossless" && entry->check("encoding"))
+        {
+            // Explicit, so that the server rejects it for an image that is not a depth
+            request.render = kRenderLossless;
+        }
         if (encoding == "lossy")
         {
             request.render = kRenderPacked;

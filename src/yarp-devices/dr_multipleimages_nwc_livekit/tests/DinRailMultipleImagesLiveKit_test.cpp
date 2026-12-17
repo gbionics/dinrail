@@ -1512,6 +1512,9 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::LossyDepth", "[yarp::dev]")
         CHECK_FALSE(
             setup.openClient("c", "(fps 10) (images (depth (encoding lossy) (step_mm 1000)))"));
         CHECK_FALSE(setup.openClient("c", "(packing_threads -1) (fps 10) (images (depth))"));
+        // The parameters of the lossy depth need the lossy encoding
+        CHECK_FALSE(
+            setup.openClient("c", "(fps 10) (images (depth (encoding lossless) (step_mm 1)))"));
     }
 }
 
@@ -1554,10 +1557,14 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Codecs", "[yarp::dev]")
     {
         Setup setup;
         CHECK_FALSE(setup.openClient("c", "(fps 10) (images (rgb (codec vp7)))"));
+        // The parameters of the depth are rejected for the other images, whatever the value
+        CHECK_FALSE(setup.openClient("c", "(fps 10) (images (rgb (encoding lossless)))"));
+        CHECK_FALSE(setup.openClient("c", "(fps 10) (images (rgb (encoding lossy)))"));
         // The lossless depth does not use a video
         CHECK_FALSE(setup.openClient("c", "(fps 10) (images (depth (codec vp8)))"));
         CHECK(setup.hub.trackNames().empty());
-        CHECK(setup.openClient("c", "(fps 10) (images (rgb (codec vp8)))"));
+        CHECK(setup.openClient("c",
+                               "(fps 10) (images (rgb (codec vp8)) (depth (encoding lossless)))"));
     }
 
     SECTION("The codec travels in the protocol")

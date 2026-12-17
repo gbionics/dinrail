@@ -92,6 +92,11 @@ struct ImageRequest
     std::string codec;
 };
 
+/**
+ * `lossless`: a DEPTH16 image is sent as it is, the same as without a `render`. It is accepted only
+ * for a depth image, so that the server can reject the options of a depth image for the other ones.
+ */
+inline constexpr const char* kRenderLossless = "lossless";
 inline constexpr const char* kRenderColormap = "colormap";
 /**
  * `packed`: a DEPTH16 image is sent in a video track, as a lossy approximation that is much

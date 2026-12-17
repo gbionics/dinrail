@@ -52,18 +52,27 @@ the token or the API key and secret are required, see [Authentication](#authenti
 | packing_threads | int    | -     | 0 (OpenCV)      | No       | Maximum number of threads used to unpack the `lossy` depth images: 0 lets OpenCV choose (usually all the cores), 1 uses the calling thread |
 | images          | group  | -     | -               | Yes      | One subgroup for each requested image, named as the image                                |
 
-Each subgroup of `images` has the following parameters. The rate cannot be set for a single image: all
-the images are sent together, so that they are synchronized.
+Each subgroup of `images` has these parameters for every image. The rate cannot be set for a single
+image: all the images are sent together, so that they are synchronized.
 
 | Parameter name | Type   | Units | Default Value | Required | Description                                                                  |
 |:---------------|:------:|:-----:|:-------------:|:--------:|:-----------------------------------------------------------------------------|
 | width          | int    | pixel | 0 (native)    | No       | Width of the image, together with height                                     |
 | height         | int    | pixel | 0 (native)    | No       | Height of the image, together with width                                     |
-| encoding       | string | -     | `lossless`    | No       | `lossy` sends a depth image packed in a video, see [Lossy depth](#lossy-depth)  |
-| codec          | string | -     | `video_codec` of the server | No | Codec of the video track of the image, see [Codecs](#codecs) |
-| range_m        | double | m     | 5             | No       | Only with `lossy`: distance up to which the quantization step is almost constant |
-| step_mm        | double | mm    | 2             | No       | Only with `lossy`: quantization step of the depth close to the sensor            |
+| codec          | string | -     | `video_codec` of the server | No | Codec of the video track, see [Codecs](#codecs). Not for a depth image that is sent without loss, as it is not a video |
 
+The images that are not depth images are always sent as a video, with a lossy codec. A depth image has
+these additional parameters, that **only a depth image can have**: the device fails to open if another
+image has any of them.
+
+| Parameter name | Type   | Units | Default Value | Required | Description                                                                  |
+|:---------------|:------:|:-----:|:-------------:|:--------:|:-----------------------------------------------------------------------------|
+| encoding       | string | -     | `lossless`    | No       | `lossless` sends the depth as it is, `lossy` packs it in a video, see [Lossy depth](#lossy-depth) |
+| range_m        | double | m     | 5             | No       | Only with `lossy`: distance up to which the quantization step is almost constant |
+| step_mm        | double | mm    | 2             | No       | Only with `lossy`: quantization step of the depth close to the sensor        |
+
+`range_m` and `step_mm` without `lossy` are an error too, for any image. The device also fails to open if `codec` is
+unknown or set for a lossless depth image.
 For example, in a `yarprobotinterface` xml file:
 
 ~~~xml
@@ -134,10 +143,12 @@ so a 640x480 depth image (about 300 KB with the fake camera, less with smooth se
 received complete 14 times out of 15, but at 30 Hz many images are skipped or incomplete. Choose a
 smaller size or a lower rate for the depth.
 
-The request of `configure` has three extensions: the first one is used by the NWC (`encoding lossy`),
-the other two by other clients, such as the web page of
-[dr_multipleimages_web_viewer](../dr_multipleimages_web_viewer/README.md):
+The request of `configure` can have these options for an image. The NWC uses the first two, and other
+clients, such as the web page of [dr_multipleimages_web_viewer](../dr_multipleimages_web_viewer/README.md),
+use the others:
 
+* A DEPTH16 image can have `"render": "lossless"`, the same as no `render`, but only a depth image is
+  accepted with it: the NWC sends it when `encoding lossless` is set.
 * An image can have `"render": "packed"`, with the optional `pack_range_mm` and `pack_step_mm`: a DEPTH16
   image with an even size is sent as a video, see [Lossy depth](#lossy-depth). The reply has the
   parameters that the server used.

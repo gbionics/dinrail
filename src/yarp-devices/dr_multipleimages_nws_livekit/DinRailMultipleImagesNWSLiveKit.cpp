@@ -811,7 +811,8 @@ std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& 
         image.transform = *transform;
         if (!requested.render.empty())
         {
-            if ((requested.render != kRenderColormap && requested.render != kRenderPacked)
+            if ((requested.render != kRenderColormap && requested.render != kRenderPacked
+                 && requested.render != kRenderLossless)
                 || *format != dinrail::ImageFormat::DEPTH16)
             {
                 return reject(dinrail::StatusCode::InvalidArgument,

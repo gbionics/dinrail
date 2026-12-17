@@ -54,16 +54,25 @@
  * (*) If the parameter is missing, the environment variable in the default value column is used. The
  * token is created if it is missing, see the README.
  *
- * Each subgroup of `images` has the following parameters:
+ * Each subgroup of `images` is named as the image, and it has these parameters for every image:
  *
  * | Parameter name | Type   | Units | Default Value | Required | Description                                                                              |
  * |:--------------:|:------:|:-----:|:-------------:|:--------:|:----------------------------------------------------------------------------------------:|
  * | width          | int    | pixel | 0 (native)    | No       | Width of the image. If width and height are set, the image is cropped to their aspect ratio |
  * | height         | int    | pixel | 0 (native)    | No       | Height of the image, it must be set together with width                                  |
- * | encoding       | string | -     | `lossless`    | No       | `lossy` to send a depth image as a video, much smaller but approximated, see below       |
- * | codec          | string | -     | server: `video_codec` | No | Codec of the video track of the image (`vp8`, `vp9`, `h264`, `h265` or `av1`). The server rejects it for a lossless depth image |
- * | range_m        | double | m     | server: 5     | No       | Only for `lossy`: distance up to which the error is smallest, it grows beyond it         |
- * | step_mm        | double | mm    | server: 2     | No       | Only for `lossy`: quantization step of the depth close to the sensor                     |
+ * | codec          | string | -     | server: `video_codec` | No | Codec of the video track (`vp8`, `vp9`, `h264`, `h265` or `av1`). Not for a depth image that is sent without loss, as it is not a video |
+ *
+ * The images that are not depth images are always sent as a video, with a lossy codec. A depth
+ * image has these additional parameters, that **only a depth image can have**: the device fails to
+ * open if another image has any of them.
+ *
+ * | Parameter name | Type   | Units | Default Value | Required | Description                                                                              |
+ * |:--------------:|:------:|:-----:|:-------------:|:--------:|:----------------------------------------------------------------------------------------:|
+ * | encoding       | string | -     | `lossless`    | No       | `lossless` sends the depth as it is, `lossy` packs it in a video: much smaller but approximated, see below |
+ * | range_m        | double | m     | server: 5     | No       | Only with `encoding` `lossy`: distance up to which the error is smallest, it grows beyond it |
+ * | step_mm        | double | mm    | server: 2     | No       | Only with `encoding` `lossy`: quantization step of the depth close to the sensor         |
+ *
+ * `range_m` and `step_mm` without `lossy` are an error too, for any image.
  *
  * For example, in a yarprobotinterface xml file:
  * ~~~xml
