@@ -227,6 +227,18 @@ bool DinRailMultipleImagesNWSLiveKit::open(yarp::os::Searchable& config)
             << "Parameter 'packing_threads' cannot be negative, got" << m_packingThreads;
         return false;
     }
+    const std::string codecName = config.check("video_codec", yarp::os::Value("")).asString();
+    if (!codecName.empty())
+    {
+        const auto codec = videoCodecFromString(codecName);
+        if (!codec)
+        {
+            yCError(MULTIPLEIMAGES_NWS)
+                << "Parameter 'video_codec' must be vp8, vp9, h264, h265 or av1, got" << codecName;
+            return false;
+        }
+        m_videoCodec = *codec;
+    }
     m_depthVideoBitrateKbps = config.check("depth_video_bitrate", yarp::os::Value(0)).asInt32();
     if (m_depthVideoBitrateKbps < 0)
     {
@@ -515,6 +527,7 @@ void DinRailMultipleImagesNWSLiveKit::publishClient(const std::string& identity,
         cv::Size size;
         double fps;
         int bitrateKbps;
+        VideoCodec codec;
     };
     IRoom* room = nullptr;
     std::vector<TrackSpec> specs;
@@ -538,7 +551,8 @@ void DinRailMultipleImagesNWSLiveKit::publishClient(const std::string& identity,
                                                                   * client->second.fps / 1000.0),
                                                  1000,
                                                  100000);
-            specs.push_back({image.name, image.sentAsData(), size, client->second.fps, bitrate});
+            specs.push_back(
+                {image.name, image.sentAsData(), size, client->second.fps, bitrate, image.codec});
         }
     }
 
@@ -557,7 +571,8 @@ void DinRailMultipleImagesNWSLiveKit::publishClient(const std::string& identity,
                                                 specs[i].size.width,
                                                 specs[i].size.height,
                                                 specs[i].fps,
-                                                specs[i].bitrateKbps);
+                                                specs[i].bitrateKbps,
+                                                specs[i].codec);
             published = videos[i] != nullptr;
         }
     }
@@ -846,6 +861,18 @@ std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& 
             image.packRangeMm = params.rangeMm;
             image.packStepMm = params.stepMm;
         }
+        image.codec = m_videoCodec;
+        if (!requested.codec.empty())
+        {
+            const auto codec = videoCodecFromString(requested.codec);
+            if (!codec || image.sentAsData())
+            {
+                return reject(dinrail::StatusCode::InvalidArgument,
+                              "The codec of " + requested.name
+                                  + " is unknown, or the image is not sent as a video");
+            }
+            image.codec = *codec;
+        }
         client.pixelRate += static_cast<double>(transform->size().area()) * client.fps;
         client.images.push_back(std::move(image));
     }
@@ -882,6 +909,7 @@ std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& 
         stream.render = image.colormap ? kRenderColormap : image.packed ? kRenderPacked : "";
         stream.packRangeMm = image.packRangeMm;
         stream.packStepMm = image.packStepMm;
+        stream.codec = image.sentAsData() ? "" : videoCodecToString(image.codec);
         reply.images.push_back(std::move(stream));
     }
     reply.fps = client.fps;

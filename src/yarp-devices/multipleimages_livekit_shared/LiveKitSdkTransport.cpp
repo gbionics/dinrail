@@ -27,6 +27,26 @@ void initializeSdk()
     (void)initialized;
 }
 
+std::optional<livekit::VideoCodec> toSdkCodec(VideoCodec codec)
+{
+    switch (codec)
+    {
+    case VideoCodec::VP8:
+        return livekit::VideoCodec::VP8;
+    case VideoCodec::VP9:
+        return livekit::VideoCodec::VP9;
+    case VideoCodec::H264:
+        return livekit::VideoCodec::H264;
+    case VideoCodec::H265:
+        return livekit::VideoCodec::H265;
+    case VideoCodec::AV1:
+        return livekit::VideoCodec::AV1;
+    case VideoCodec::Default:
+        break;
+    }
+    return std::nullopt;
+}
+
 class SdkVideoTrackPublisher final : public IVideoTrackPublisher
 {
 public:
@@ -229,7 +249,8 @@ public:
                                                             int width,
                                                             int height,
                                                             double maxFramerate,
-                                                            int maxBitrateKbps) override
+                                                            int maxBitrateKbps,
+                                                            VideoCodec codec) override
     {
         const auto participant = localParticipant();
         if (!participant)
@@ -249,6 +270,10 @@ public:
             if (maxBitrateKbps > 0)
             {
                 options.video_encoding->max_bitrate = std::uint64_t{1000} * maxBitrateKbps;
+            }
+            if (const auto sdkCodec = toSdkCodec(codec))
+            {
+                options.video_codec = *sdkCodec;
             }
             options.frame_metadata_features = livekit::FrameMetadataFeatures{true, true, false};
             // The clients expect the requested size: the encoder must not lower the resolution

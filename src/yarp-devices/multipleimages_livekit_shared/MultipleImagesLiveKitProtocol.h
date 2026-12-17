@@ -33,7 +33,7 @@
 namespace dinrail::multipleimages_livekit
 {
 
-inline constexpr int kProtocolVersion = 6;
+inline constexpr int kProtocolVersion = 7;
 
 inline constexpr const char* kConfigureMethod = "dinrail.multipleimages.configure";
 inline constexpr const char* kGetIntrinsicsMethod = "dinrail.multipleimages.get_intrinsics";
@@ -84,6 +84,12 @@ struct ImageRequest
      */
     double packRangeMm{0.0};
     double packStepMm{0.0};
+
+    /**
+     * Codec of the video track of the image (`vp8`, `vp9`, `h264`, `h265` or `av1`), empty for the
+     * one of the server. It is an error for an image that is sent in a data track.
+     */
+    std::string codec;
 };
 
 inline constexpr const char* kRenderColormap = "colormap";
@@ -125,6 +131,8 @@ struct ImageStream
     /** The parameters of the packing of a `packed` image. */
     double packRangeMm{0.0};
     double packStepMm{0.0};
+    /** The codec that the server used for the video track, empty if it is the default one. */
+    std::string codec;
 
     /** The image is in a data track instead of a video track. */
     bool onDataTrack() const

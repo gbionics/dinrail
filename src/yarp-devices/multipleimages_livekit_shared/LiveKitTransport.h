@@ -16,6 +16,22 @@
 namespace dinrail::livekit_transport
 {
 
+/** Codec of a video track. `Default` leaves the choice to the SDK (VP8 unless it is configured). */
+enum class VideoCodec
+{
+    Default,
+    VP8,
+    VP9,
+    H264,
+    H265,
+    AV1
+};
+
+/** Codec from its name (`vp8`, `vp9`, `h264`, `h265` or `av1`, in any case), if it is valid. */
+std::optional<VideoCodec> videoCodecFromString(const std::string& name);
+/** Lower case name of a codec, empty for `Default`. */
+std::string videoCodecToString(VideoCodec codec);
+
 /**
  * @brief Metadata attached to each published video frame: the stamp of the image, so that it is
  * never separated from it (the timestamp of a received WebRTC frame is not guaranteed to match the
@@ -124,11 +140,13 @@ public:
     virtual std::string localIdentity() const = 0;
 
     // Publishing side. A bitrate of 0 is the default one of the room.
-    virtual std::unique_ptr<IVideoTrackPublisher> publishVideoTrack(const std::string& name,
-                                                                    int width,
-                                                                    int height,
-                                                                    double maxFramerate,
-                                                                    int maxBitrateKbps = 0) = 0;
+    virtual std::unique_ptr<IVideoTrackPublisher>
+    publishVideoTrack(const std::string& name,
+                      int width,
+                      int height,
+                      double maxFramerate,
+                      int maxBitrateKbps = 0,
+                      VideoCodec codec = VideoCodec::Default) = 0;
     virtual std::unique_ptr<IDataTrackPublisher> publishDataTrack(const std::string& name) = 0;
     virtual void registerRpcHandler(const std::string& method, RpcHandler handler) = 0;
 

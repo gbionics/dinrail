@@ -98,6 +98,14 @@ bool DinRailMultipleImagesNWCLiveKit::parseImages(yarp::os::Searchable& config)
                                            "can be set only with the encoding 'lossy'";
             return false;
         }
+        request.codec = entry->check("codec", yarp::os::Value("")).asString();
+        if (!request.codec.empty() && !videoCodecFromString(request.codec))
+        {
+            yCError(MULTIPLEIMAGES_NWC)
+                << "Invalid codec of" << request.name << ":" << request.codec
+                << ", it must be vp8, vp9, h264, h265 or av1";
+            return false;
+        }
         if (encoding == "lossy")
         {
             request.render = kRenderPacked;

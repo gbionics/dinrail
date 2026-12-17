@@ -28,6 +28,7 @@ bandwidth can be tuned separately for each of them.
 | fps                  | double | Hz      | 30              | No       | Maximum rate of the images: the rate at which they are read, and the highest that a client can request |
 | max_clients          | int    | -       | 4               | No       | Maximum number of clients at the same time                                                           |
 | depth_chunk_size     | int    | bytes   | 16000           | No       | Maximum size of the chunks in which the depth images are sent, see [Wire protocol](#wire-protocol)   |
+| video_codec          | string | -       | (SDK default)   | No       | Codec of the video tracks: `vp8`, `vp9`, `h264`, `h265` or `av1`. A client can set its own for each image, see [Codecs](#codecs) |
 | packing_threads      | int    | -       | 0 (OpenCV)      | No       | Maximum number of threads used to pack the depth images of the clients that request `lossy`: 0 lets OpenCV choose (usually all the cores), 1 uses the calling thread |
 | depth_video_bitrate  | int    | kbit/s  | 0 (automatic)   | No       | Bitrate of each depth image that a client requests as `lossy`. 0 is 0.35 bit per pixel at the rate of the client (at least 1000, at most 100000) |
 | max_total_pixel_rate | double | pixel/s | 0 (no limit)    | No       | Maximum sum, over all the clients and images, of `width * height * fps`                              |
@@ -59,6 +60,7 @@ the images are sent together, so that they are synchronized.
 | width          | int    | pixel | 0 (native)    | No       | Width of the image, together with height                                     |
 | height         | int    | pixel | 0 (native)    | No       | Height of the image, together with width                                     |
 | encoding       | string | -     | `lossless`    | No       | `lossy` sends a depth image packed in a video, see [Lossy depth](#lossy-depth)  |
+| codec          | string | -     | `video_codec` of the server | No | Codec of the video track of the image, see [Codecs](#codecs) |
 | range_m        | double | m     | 5             | No       | Only with `lossy`: distance up to which the quantization step is almost constant |
 | step_mm        | double | mm    | 2             | No       | Only with `lossy`: quantization step of the depth close to the sensor            |
 
@@ -186,6 +188,17 @@ and a few pixels at the edges of a depth discontinuity can be wrong by a large a
 their validity: a lossy video cannot preserve them. Use the lossless encoding when this is not
 acceptable. Packing or unpacking a 720p image takes about 4 ms on a desktop CPU, using all its cores (`packing_threads` limits them). The
 rate was limited by the timer of the server on Windows (about 28 Hz for the video too).
+
+## Codecs
+
+RGB images, colormaps and `lossy` depth are sent in video tracks, encoded with `video_codec` of the server
+or with the `codec` of the image, if the client sets it (`vp8`, `vp9`, `h264`, `h265` or `av1`). Without
+either, the SDK chooses (VP8). The server rejects an unknown codec, and a codec for a lossless depth image,
+that is not a video. The reply reports the codec that was used, and the receiver must be able to decode it
+(the web viewer does not choose one).
+
+For `lossy` depth in a local test, AV1 and VP8 had the lowest error, H264 was similar, and VP9 was clearly worse
+(large errors at edges): prefer AV1 or VP8.
 
 ## Authentication
 

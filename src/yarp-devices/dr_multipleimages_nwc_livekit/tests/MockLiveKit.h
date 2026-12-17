@@ -84,6 +84,20 @@ public:
         return it == m_bitrates.end() ? -1 : it->second;
     }
 
+    void recordCodec(const std::string& track, dinrail::livekit_transport::VideoCodec codec)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_codecs[track] = codec;
+    }
+
+    /** Codec that was requested to publish the video track "<owner>/<name>". */
+    dinrail::livekit_transport::VideoCodec codecOf(const std::string& track) const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto it = m_codecs.find(track);
+        return it == m_codecs.end() ? dinrail::livekit_transport::VideoCodec::Default : it->second;
+    }
+
     std::string registerTrack(const std::string& owner, const std::string& name, bool video)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -125,6 +139,7 @@ private:
     std::vector<TrackInfo> m_tracks;
     std::map<std::string, std::string> m_tokens;
     std::map<std::string, int> m_bitrates;
+    std::map<std::string, dinrail::livekit_transport::VideoCodec> m_codecs;
     int m_counter{0};
 };
 
@@ -204,9 +219,16 @@ public:
     }
 
     std::unique_ptr<dinrail::livekit_transport::IVideoTrackPublisher>
-    publishVideoTrack(const std::string& name, int width, int height, double, int kbps = 0) override
+    publishVideoTrack(const std::string& name,
+                      int width,
+                      int height,
+                      double,
+                      int kbps = 0,
+                      dinrail::livekit_transport::VideoCodec codec
+                      = dinrail::livekit_transport::VideoCodec::Default) override
     {
         m_hub.recordBitrate(m_identity + "/" + name, kbps);
+        m_hub.recordCodec(m_identity + "/" + name, codec);
         return std::make_unique<VideoPublisher>(*this, name, width, height);
     }
 

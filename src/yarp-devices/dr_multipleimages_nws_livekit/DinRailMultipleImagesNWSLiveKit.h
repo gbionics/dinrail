@@ -53,6 +53,7 @@
  * | fps                  | double | Hz     | 30             | No       | Maximum rate of the images: the rate at which the images are read, and the highest that a client can request |
  * | max_clients          | int    | -      | 4              | No       | Maximum number of clients streaming at the same time                                                         |
  * | depth_chunk_size     | int    | bytes  | 16000          | No       | Maximum size of the chunks in which the depth images are sent, see below                                     |
+ * | video_codec          | string | -      | (SDK default)   | No      | Codec of the video tracks (RGB, colormap and `lossy` depth images): `vp8`, `vp9`, `h264`, `h265` or `av1`. A client can choose another one for each image |
  * | packing_threads      | int    | -      | 0 (OpenCV)     | No       | Maximum number of threads used to pack the depth images of the clients that request `lossy`: 0 lets OpenCV choose (usually all the cores), 1 uses the calling thread |
  * | depth_video_bitrate  | int    | kbit/s | 0 (automatic)  | No       | Bitrate of each depth image that a client requests as `lossy` (packed in a video). 0 is 0.35 bit per pixel at the rate of the client |
  * | max_total_pixel_rate | double | pixel/s| 0 (no limit)   | No       | Maximum sum, over all the clients and images, of `width * height * fps`                                      |
@@ -187,6 +188,8 @@ private:
         std::optional<dinrail::multipleimages_livekit::DepthPacking> packing;
         double packRangeMm{0.0};
         double packStepMm{0.0};
+        dinrail::livekit_transport::VideoCodec codec{
+            dinrail::livekit_transport::VideoCodec::Default};
         cv::Mat packY;
         cv::Mat packU;
         cv::Mat packV;
@@ -259,6 +262,8 @@ private:
     std::size_t m_depthChunkSize{16000};
     int m_depthVideoBitrateKbps{0};
     int m_packingThreads{0};
+    dinrail::livekit_transport::VideoCodec m_videoCodec{
+        dinrail::livekit_transport::VideoCodec::Default};
     bool m_pacedDepth{true};
     std::unique_ptr<DepthSender> m_depthSender;
     double m_maxTotalPixelRate{0.0};

@@ -61,6 +61,7 @@
  * | width          | int    | pixel | 0 (native)    | No       | Width of the image. If width and height are set, the image is cropped to their aspect ratio |
  * | height         | int    | pixel | 0 (native)    | No       | Height of the image, it must be set together with width                                  |
  * | encoding       | string | -     | `lossless`    | No       | `lossy` to send a depth image as a video, much smaller but approximated, see below       |
+ * | codec          | string | -     | server: `video_codec` | No | Codec of the video track of the image (`vp8`, `vp9`, `h264`, `h265` or `av1`). The server rejects it for a lossless depth image |
  * | range_m        | double | m     | server: 5     | No       | Only for `lossy`: distance up to which the error is smallest, it grows beyond it         |
  * | step_mm        | double | mm    | server: 2     | No       | Only for `lossy`: quantization step of the depth close to the sensor                     |
  *

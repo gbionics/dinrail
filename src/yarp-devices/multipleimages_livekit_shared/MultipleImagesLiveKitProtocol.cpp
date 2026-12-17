@@ -174,6 +174,10 @@ std::string encode(const ConfigureRequest& request)
             entry["pack_range_mm"] = image.packRangeMm;
             entry["pack_step_mm"] = image.packStepMm;
         }
+        if (!image.codec.empty())
+        {
+            entry["codec"] = image.codec;
+        }
         images.push_back(std::move(entry));
     }
     return json{{"version", kProtocolVersion}, {"fps", request.fps}, {"images", images}}.dump();
@@ -204,6 +208,7 @@ bool decode(const std::string& payload, ConfigureRequest& request)
             image.rangeMax = get<double>(entry, "range_max").value_or(0.0);
             image.packRangeMm = get<double>(entry, "pack_range_mm").value_or(0.0);
             image.packStepMm = get<double>(entry, "pack_step_mm").value_or(0.0);
+            image.codec = get<std::string>(entry, "codec").value_or("");
             decoded.images.push_back(std::move(image));
         }
         request = std::move(decoded);
@@ -223,7 +228,8 @@ std::string encode(const ConfigureReply& reply)
                           {"track", image.track},
                           {"render", image.render},
                           {"pack_range_mm", image.packRangeMm},
-                          {"pack_step_mm", image.packStepMm}});
+                          {"pack_step_mm", image.packStepMm},
+                          {"codec", image.codec}});
     }
     return json{{"version", kProtocolVersion},
                 {"status", static_cast<int>(reply.status)},
@@ -271,6 +277,7 @@ bool decode(const std::string& payload, ConfigureReply& reply)
                 image.render = get<std::string>(entry, "render").value_or("");
                 image.packRangeMm = get<double>(entry, "pack_range_mm").value_or(0.0);
                 image.packStepMm = get<double>(entry, "pack_step_mm").value_or(0.0);
+                image.codec = get<std::string>(entry, "codec").value_or("");
                 decoded.images.push_back(std::move(image));
             }
         }

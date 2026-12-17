@@ -266,7 +266,8 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::LossyDepthReport", "[.livekit_
 {
     // Manual measurement with the real LiveKit SDK and `livekit-server --dev`, with the default
     // tokens. LOSSY_WIDTH, LOSSY_HEIGHT, LOSSY_BITRATE (kbps, 0 for the default of the server) and
-    // LOSSY_SECONDS can be set. It prints the rate and the error of the received depth.
+    // LOSSY_SECONDS can be set, and so can LOSSY_CODEC (vp8, vp9, h264, h265 or av1). It prints the
+    // rate and the error of the received depth.
     const auto number = [](const char* name, int fallback) {
         const char* value = std::getenv(name);
         return value != nullptr ? std::atoi(value) : fallback;
@@ -383,6 +384,10 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::LossyDepthReport", "[.livekit_
     serverConfig.put("fps", 30.0);
     serverConfig.put("depth_video_bitrate", number("LOSSY_BITRATE", 0));
     serverConfig.put("max_total_pixel_rate", 1000000000);
+    if (const char* codec = std::getenv("LOSSY_CODEC"))
+    {
+        serverConfig.put("video_codec", codec);
+    }
     REQUIRE(server.open(serverConfig));
     REQUIRE(server.attach(&camera.driver()));
 
@@ -1508,6 +1513,74 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::LossyDepth", "[yarp::dev]")
             setup.openClient("c", "(fps 10) (images (depth (encoding lossy) (step_mm 1000)))"));
         CHECK_FALSE(setup.openClient("c", "(packing_threads -1) (fps 10) (images (depth))"));
     }
+}
+
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Codecs", "[yarp::dev]")
+{
+    using dinrail::livekit_transport::VideoCodec;
+    using namespace dinrail::multipleimages_livekit;
+
+    SECTION("The codec of the server is the default one of the images")
+    {
+        Setup setup("(video_codec VP9)");
+        auto client = setup.openClient("c",
+                                       "(fps 10) (images (rgb (width 32) (height 24)) (depth "
+                                       "(encoding lossy)))");
+        REQUIRE(client);
+        CHECK(setup.hub.codecOf("robot/c/rgb") == VideoCodec::VP9);
+        CHECK(setup.hub.codecOf("robot/c/depth") == VideoCodec::VP9);
+    }
+
+    SECTION("Each image can have its own codec")
+    {
+        Setup setup;
+        auto client = setup.openClient("c",
+                                       "(fps 10) (images (rgb (codec av1)) (depth (encoding lossy) "
+                                       "(codec H264)))");
+        REQUIRE(client);
+        CHECK(setup.hub.codecOf("robot/c/rgb") == VideoCodec::AV1);
+        CHECK(setup.hub.codecOf("robot/c/depth") == VideoCodec::H264);
+
+        auto other = setup.openClient("d", "(fps 10) (images (rgb))");
+        REQUIRE(other);
+        CHECK(setup.hub.codecOf("robot/d/rgb") == VideoCodec::Default);
+        setup.step(0ms);
+        dinrail::MultipleImagesData data;
+        REQUIRE(client->getImages(data).ok());
+        CHECK(data.allImagesValid());
+    }
+
+    SECTION("Invalid codecs")
+    {
+        Setup setup;
+        CHECK_FALSE(setup.openClient("c", "(fps 10) (images (rgb (codec vp7)))"));
+        // The lossless depth does not use a video
+        CHECK_FALSE(setup.openClient("c", "(fps 10) (images (depth (codec vp8)))"));
+        CHECK(setup.hub.trackNames().empty());
+        CHECK(setup.openClient("c", "(fps 10) (images (rgb (codec vp8)))"));
+    }
+
+    SECTION("The codec travels in the protocol")
+    {
+        ConfigureRequest request;
+        request.images = {{"rgb", 0, 0}};
+        request.images[0].codec = "h265";
+        ConfigureRequest decodedRequest;
+        REQUIRE(decode(encode(request), decodedRequest));
+        CHECK(decodedRequest.images[0].codec == "h265");
+
+        ConfigureReply reply;
+        reply.fps = 10.0;
+        reply.images = {{"rgb", dinrail::ImageFormat::BGR8, 4, 4, "c/rgb"}};
+        reply.images[0].codec = "vp9";
+        ConfigureReply decodedReply;
+        REQUIRE(decode(encode(reply), decodedReply));
+        CHECK(decodedReply.images[0].codec == "vp9");
+    }
+
+    CHECK(dinrail::livekit_transport::videoCodecFromString("AV1") == VideoCodec::AV1);
+    CHECK_FALSE(dinrail::livekit_transport::videoCodecFromString("vp7"));
+    CHECK(dinrail::livekit_transport::videoCodecToString(VideoCodec::Default).empty());
 }
 
 TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Rejections", "[yarp::dev]")
