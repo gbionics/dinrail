@@ -84,6 +84,45 @@ public:
         return true;
     }
 
+    bool pushI420(const std::uint8_t* y,
+                  const std::uint8_t* u,
+                  const std::uint8_t* v,
+                  int width,
+                  int height,
+                  const FrameMetadata& metadata) override
+    {
+        if (width != m_source->width() || height != m_source->height())
+        {
+            return false;
+        }
+        try
+        {
+            const std::size_t lumaSize = static_cast<std::size_t>(width) * height;
+            const std::size_t chromaSize
+                = static_cast<std::size_t>((width + 1) / 2) * ((height + 1) / 2);
+            std::vector<std::uint8_t> data;
+            data.reserve(lumaSize + 2 * chromaSize);
+            data.insert(data.end(), y, y + lumaSize);
+            data.insert(data.end(), u, u + chromaSize);
+            data.insert(data.end(), v, v + chromaSize);
+            livekit::VideoFrame frame(width,
+                                      height,
+                                      livekit::VideoBufferType::I420,
+                                      std::move(data));
+            livekit::VideoCaptureOptions options;
+            options.metadata
+                = livekit::VideoFrameMetadata{metadata.timeUs,
+                                              static_cast<std::uint32_t>(metadata.sequenceNumber),
+                                              std::nullopt};
+            m_source->captureFrame(frame, options);
+        } catch (const std::exception& e)
+        {
+            yCWarning(LIVEKIT_TRANSPORT) << "Failed to push video frame:" << e.what();
+            return false;
+        }
+        return true;
+    }
+
 private:
     std::shared_ptr<livekit::VideoSource> m_source;
     std::shared_ptr<livekit::LocalVideoTrack> m_track;
@@ -186,8 +225,11 @@ public:
         return participant ? participant->identity() : std::string{};
     }
 
-    std::unique_ptr<IVideoTrackPublisher>
-    publishVideoTrack(const std::string& name, int width, int height, double maxFramerate) override
+    std::unique_ptr<IVideoTrackPublisher> publishVideoTrack(const std::string& name,
+                                                            int width,
+                                                            int height,
+                                                            double maxFramerate,
+                                                            int maxBitrateKbps) override
     {
         const auto participant = localParticipant();
         if (!participant)
@@ -204,6 +246,10 @@ public:
             options.simulcast = false;
             options.video_encoding = livekit::VideoEncodingOptions{};
             options.video_encoding->max_framerate = maxFramerate;
+            if (maxBitrateKbps > 0)
+            {
+                options.video_encoding->max_bitrate = std::uint64_t{1000} * maxBitrateKbps;
+            }
             options.frame_metadata_features = livekit::FrameMetadataFeatures{true, true, false};
             // The clients expect the requested size: the encoder must not lower the resolution
             // when the bandwidth estimation is still low.
@@ -297,13 +343,73 @@ public:
                         const std::string& trackName,
                         VideoFrameHandler handler) override
     {
+        subscribeFrames(publisherIdentity,
+                        trackName,
+                        livekit::VideoBufferType::RGBA,
+                        [handler
+                         = std::move(handler)](const livekit::VideoFrame& frame,
+                                               const std::optional<FrameMetadata>& metadata) {
+                            if (frame.type() == livekit::VideoBufferType::RGBA)
+                            {
+                                handler(frame.data(), frame.width(), frame.height(), metadata);
+                            } else
+                            {
+                                const livekit::VideoFrame rgba
+                                    = frame.convert(livekit::VideoBufferType::RGBA);
+                                handler(rgba.data(), rgba.width(), rgba.height(), metadata);
+                            }
+                        });
+    }
+
+    void subscribeI420(const std::string& publisherIdentity,
+                       const std::string& trackName,
+                       I420FrameHandler handler) override
+    {
+        subscribeFrames(publisherIdentity,
+                        trackName,
+                        livekit::VideoBufferType::I420,
+                        [handler
+                         = std::move(handler)](const livekit::VideoFrame& frame,
+                                               const std::optional<FrameMetadata>& metadata) {
+                            const auto deliver = [&](const livekit::VideoFrame& i420) {
+                                const auto planes = i420.planeInfos();
+                                if (planes.size() != 3)
+                                {
+                                    return;
+                                }
+                                I420Frame view;
+                                view.y = reinterpret_cast<const std::uint8_t*>(planes[0].data_ptr);
+                                view.u = reinterpret_cast<const std::uint8_t*>(planes[1].data_ptr);
+                                view.v = reinterpret_cast<const std::uint8_t*>(planes[2].data_ptr);
+                                view.yStride = static_cast<int>(planes[0].stride);
+                                view.uvStride = static_cast<int>(planes[1].stride);
+                                view.width = i420.width();
+                                view.height = i420.height();
+                                handler(view, metadata);
+                            };
+                            if (frame.type() == livekit::VideoBufferType::I420)
+                            {
+                                deliver(frame);
+                            } else
+                            {
+                                deliver(frame.convert(livekit::VideoBufferType::I420));
+                            }
+                        });
+    }
+
+    void subscribeFrames(
+        const std::string& publisherIdentity,
+        const std::string& trackName,
+        livekit::VideoBufferType format,
+        std::function<void(const livekit::VideoFrame&, const std::optional<FrameMetadata>&)> handler)
+    {
         if (!m_room)
         {
             return;
         }
         livekit::VideoStream::Options options;
         options.capacity = 2;
-        options.format = livekit::VideoBufferType::RGBA;
+        options.format = format;
         m_room->setOnVideoFrameEventCallback(
             publisherIdentity,
             trackName,
@@ -314,15 +420,7 @@ public:
                     metadata = FrameMetadata{static_cast<std::int32_t>(*event.metadata->frame_id),
                                              *event.metadata->user_timestamp_us};
                 }
-                if (event.frame.type() == livekit::VideoBufferType::RGBA)
-                {
-                    handler(event.frame.data(), event.frame.width(), event.frame.height(), metadata);
-                } else
-                {
-                    const livekit::VideoFrame rgba
-                        = event.frame.convert(livekit::VideoBufferType::RGBA);
-                    handler(rgba.data(), rgba.width(), rgba.height(), metadata);
-                }
+                handler(event.frame, metadata);
             },
             options);
         {

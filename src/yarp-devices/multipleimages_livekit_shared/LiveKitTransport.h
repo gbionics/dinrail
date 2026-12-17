@@ -28,6 +28,21 @@ struct FrameMetadata
 };
 
 /**
+ * @brief Planes of an I420 video frame: the luma has the size of the image, and the two chroma
+ * planes have half the rows and columns, rounded up.
+ */
+struct I420Frame
+{
+    const std::uint8_t* y{nullptr};
+    const std::uint8_t* u{nullptr};
+    const std::uint8_t* v{nullptr};
+    int yStride{0};
+    int uvStride{0};
+    int width{0};
+    int height{0};
+};
+
+/**
  * @brief Video track published by this participant. Destroying it unpublishes the track.
  */
 class IVideoTrackPublisher
@@ -40,6 +55,18 @@ public:
      */
     virtual bool
     pushFrame(const std::uint8_t* rgba, int width, int height, const FrameMetadata& metadata) = 0;
+
+    /**
+     * @brief Publish an I420 frame with the planes tightly packed (the stride of the luma is the
+     * width, and the one of the chroma is half of it, rounded up), that must have the size used to
+     * publish the track. Unlike an RGBA frame, its values reach the encoder as they are.
+     */
+    virtual bool pushI420(const std::uint8_t* y,
+                          const std::uint8_t* u,
+                          const std::uint8_t* v,
+                          int width,
+                          int height,
+                          const FrameMetadata& metadata) = 0;
 };
 
 /**
@@ -57,6 +84,8 @@ using VideoFrameHandler = std::function<void(const std::uint8_t* rgba,
                                              int width,
                                              int height,
                                              const std::optional<FrameMetadata>& metadata)>;
+using I420FrameHandler
+    = std::function<void(const I420Frame& frame, const std::optional<FrameMetadata>& metadata)>;
 using DataFrameHandler = std::function<void(const std::vector<std::uint8_t>& payload,
                                             std::optional<std::uint64_t> userTimestampUs)>;
 
@@ -94,9 +123,12 @@ public:
     virtual std::string roomName() const = 0;
     virtual std::string localIdentity() const = 0;
 
-    // Publishing side
-    virtual std::unique_ptr<IVideoTrackPublisher>
-    publishVideoTrack(const std::string& name, int width, int height, double maxFramerate) = 0;
+    // Publishing side. A bitrate of 0 is the default one of the room.
+    virtual std::unique_ptr<IVideoTrackPublisher> publishVideoTrack(const std::string& name,
+                                                                    int width,
+                                                                    int height,
+                                                                    double maxFramerate,
+                                                                    int maxBitrateKbps = 0) = 0;
     virtual std::unique_ptr<IDataTrackPublisher> publishDataTrack(const std::string& name) = 0;
     virtual void registerRpcHandler(const std::string& method, RpcHandler handler) = 0;
 
@@ -110,6 +142,10 @@ public:
     virtual void subscribeVideo(const std::string& publisherIdentity,
                                 const std::string& trackName,
                                 VideoFrameHandler handler) = 0;
+    // Like subscribeVideo(), but the frames are delivered as they were decoded, in I420
+    virtual void subscribeI420(const std::string& publisherIdentity,
+                               const std::string& trackName,
+                               I420FrameHandler handler) = 0;
     virtual void subscribeData(const std::string& publisherIdentity,
                                const std::string& trackName,
                                DataFrameHandler handler) = 0;

@@ -4,6 +4,7 @@
 #ifndef DINRAIL_MULTIPLEIMAGES_NWC_LIVEKIT_H
 #define DINRAIL_MULTIPLEIMAGES_NWC_LIVEKIT_H
 
+#include "DepthPacking.h"
 #include "LiveKitTransport.h"
 #include "MultipleImagesLiveKitProtocol.h"
 
@@ -21,6 +22,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -46,6 +48,7 @@
  * | server_identity | string | -     | -               | Yes      | Identity of the participant running `dr_multipleimages_nws_livekit`                               |
  * | fps             | double | Hz    | `fps` of the server | No   | Rate of all the images, at most the `fps` of the server. They are sent together, from the same acquisition |
  * | sync_tolerance  | double | s     | 0.01            | No       | Maximum difference between the stamps of two images to consider them synchronized                 |
+ * | packing_threads | int    | -     | 0 (OpenCV)      | No       | Maximum number of threads used to unpack the `lossy` depth images: 0 lets OpenCV choose (usually all the cores), 1 uses the calling thread |
  * | images          | group  | -     | -               | Yes      | One subgroup for each requested image, named as the image, see below                              |
  *
  * (*) If the parameter is missing, the environment variable in the default value column is used. The
@@ -57,6 +60,9 @@
  * |:--------------:|:------:|:-----:|:-------------:|:--------:|:----------------------------------------------------------------------------------------:|
  * | width          | int    | pixel | 0 (native)    | No       | Width of the image. If width and height are set, the image is cropped to their aspect ratio |
  * | height         | int    | pixel | 0 (native)    | No       | Height of the image, it must be set together with width                                  |
+ * | encoding       | string | -     | `lossless`    | No       | `lossy` to send a depth image as a video, much smaller but approximated, see below       |
+ * | range_m        | double | m     | server: 5     | No       | Only for `lossy`: distance up to which the error is smallest, it grows beyond it         |
+ * | step_mm        | double | mm    | server: 2     | No       | Only for `lossy`: quantization step of the depth close to the sensor                     |
  *
  * For example, in a yarprobotinterface xml file:
  * ~~~xml
@@ -69,6 +75,15 @@
  *
  * The device fails to open if the server rejects the request. If the connection is lost, or
  * the server restarts, the request is sent again as soon as possible.
+ *
+ * The depth images are received in independent chunks over lossy data tracks (`lossless`), so some of
+ * them can be lost. A depth image is used only when all its chunks were received, otherwise it is
+ * discarded (with a warning) and the previous one stays the most recent.
+ *
+ * With the encoding `lossy` the depth image is packed in a video track, see DepthPacking: the frames
+ * arrive at the constant rate that was requested, but the depth has an error that depends on the
+ * distance (a few millimetres up to `range_m`) and that the video codec can increase. The pixels
+ * without measurement are preserved. The image size must be even.
  *
  * Each image reported by getImages() has the stamp that the server read from the device, that
  * travels in the same frame as the image (with a resolution of 1 microsecond). The images are taken
@@ -120,13 +135,32 @@ private:
         cv::Mat image;
     };
 
+    // A depth image that is received in chunks, and that is not complete yet
+    struct DepthAssembly
+    {
+        dinrail::Stamp stamp;
+        cv::Mat image;
+        std::set<std::uint32_t> receivedChunks;
+        std::uint64_t receivedPixels{0};
+    };
+
     struct ImageState
     {
         dinrail::multipleimages_livekit::ImageStream stream;
         bool streamKnown{false};
+        // The unpacking of a `lossy` depth image
+        std::optional<dinrail::multipleimages_livekit::DepthPacking> packing;
 
         // The most recent frames, from the oldest one. Each of them has its own stamp.
         std::deque<ReceivedFrame> history;
+
+        // The depth image being received, and the time of the last one that was finished, to
+        // discard the late chunks of the images that are already finished
+        std::optional<DepthAssembly> assembly;
+        std::optional<std::chrono::nanoseconds> lastFinished;
+        // Depth images that were discarded for the lack of pixels, to tell it to the user
+        int discardedDepth{0};
+        std::chrono::steady_clock::time_point lastDiscardWarning;
     };
 
     bool parseImages(yarp::os::Searchable& config);
@@ -141,12 +175,21 @@ private:
                       int width,
                       int height,
                       const std::optional<dinrail::livekit_transport::FrameMetadata>& metadata);
-    void onDepthFrame(const std::string& name, const std::vector<std::uint8_t>& payload);
+    void onPackedFrame(const std::string& name,
+                       const dinrail::livekit_transport::I420Frame& frame,
+                       const std::optional<dinrail::livekit_transport::FrameMetadata>& metadata);
+    void onDepthChunk(const std::string& name, const std::vector<std::uint8_t>& payload);
+    void addDepthChunk(ImageState& state,
+                       const dinrail::multipleimages_livekit::DepthChunk& chunk,
+                       const std::vector<std::uint16_t>& pixels);
+    void finishDepth(ImageState& state, DepthAssembly&& assembly);
+    void discardDepth(ImageState& state, const DepthAssembly& assembly);
     static void storeFrame(ImageState& state, const dinrail::Stamp& stamp, cv::Mat&& frame);
 
     dinrail::livekit_transport::RoomFactory m_roomFactory{
         &dinrail::livekit_transport::createSdkRoom};
     std::string m_serverIdentity;
+    int m_packingThreads{0};
     std::chrono::nanoseconds m_syncTolerance{std::chrono::milliseconds(10)};
     std::vector<dinrail::multipleimages_livekit::ImageRequest> m_requests;
     double m_fps{0.0};

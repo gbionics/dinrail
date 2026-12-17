@@ -70,6 +70,20 @@ public:
         return it == m_tokens.end() ? std::string() : it->second;
     }
 
+    void recordBitrate(const std::string& track, int kbps)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_bitrates[track] = kbps;
+    }
+
+    /** Bitrate in kbps that was requested to publish the video track "<owner>/<name>". */
+    int bitrateOf(const std::string& track) const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto it = m_bitrates.find(track);
+        return it == m_bitrates.end() ? -1 : it->second;
+    }
+
     std::string registerTrack(const std::string& owner, const std::string& name, bool video)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -110,6 +124,7 @@ private:
     std::vector<MockRoom*> m_rooms;
     std::vector<TrackInfo> m_tracks;
     std::map<std::string, std::string> m_tokens;
+    std::map<std::string, int> m_bitrates;
     int m_counter{0};
 };
 
@@ -189,8 +204,9 @@ public:
     }
 
     std::unique_ptr<dinrail::livekit_transport::IVideoTrackPublisher>
-    publishVideoTrack(const std::string& name, int width, int height, double) override
+    publishVideoTrack(const std::string& name, int width, int height, double, int kbps = 0) override
     {
+        m_hub.recordBitrate(m_identity + "/" + name, kbps);
         return std::make_unique<VideoPublisher>(*this, name, width, height);
     }
 
@@ -249,6 +265,14 @@ public:
         m_videoHandlers[{publisherIdentity, trackName}] = std::move(handler);
     }
 
+    void subscribeI420(const std::string& publisherIdentity,
+                       const std::string& trackName,
+                       dinrail::livekit_transport::I420FrameHandler handler) override
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_i420Handlers[{publisherIdentity, trackName}] = std::move(handler);
+    }
+
     void subscribeData(const std::string& publisherIdentity,
                        const std::string& trackName,
                        dinrail::livekit_transport::DataFrameHandler handler) override
@@ -261,6 +285,7 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_videoHandlers.clear();
+        m_i420Handlers.clear();
         m_dataHandlers.clear();
     }
 
@@ -297,6 +322,21 @@ private:
                 return false;
             }
             m_room.deliverVideo(m_name, rgba, width, height, metadata);
+            return true;
+        }
+
+        bool pushI420(const std::uint8_t* y,
+                      const std::uint8_t* u,
+                      const std::uint8_t* v,
+                      int width,
+                      int height,
+                      const FrameMetadata& metadata) override
+        {
+            if (width != m_width || height != m_height)
+            {
+                return false;
+            }
+            m_room.deliverI420(m_name, y, u, v, width, height, metadata);
             return true;
         }
 
@@ -374,6 +414,42 @@ private:
         }
     }
 
+    void deliverI420(const std::string& trackName,
+                     const std::uint8_t* y,
+                     const std::uint8_t* u,
+                     const std::uint8_t* v,
+                     int width,
+                     int height,
+                     const FrameMetadata& metadata)
+    {
+        for (MockRoom* subscriber : m_hub.rooms())
+        {
+            if (subscriber == this)
+            {
+                continue;
+            }
+            dinrail::livekit_transport::I420FrameHandler handler;
+            {
+                std::lock_guard<std::mutex> lock(subscriber->m_mutex);
+                const auto it = subscriber->m_i420Handlers.find({m_identity, trackName});
+                if (it == subscriber->m_i420Handlers.end())
+                {
+                    continue;
+                }
+                handler = it->second;
+            }
+            dinrail::livekit_transport::I420Frame frame;
+            frame.y = y;
+            frame.u = u;
+            frame.v = v;
+            frame.yStride = width;
+            frame.uvStride = (width + 1) / 2;
+            frame.width = width;
+            frame.height = height;
+            handler(frame, metadata);
+        }
+    }
+
     void deliverData(const std::string& trackName,
                      const std::vector<std::uint8_t>& payload,
                      std::uint64_t userTimestampUs)
@@ -407,6 +483,8 @@ private:
     std::map<std::string, dinrail::livekit_transport::RpcHandler> m_rpcHandlers;
     std::map<std::pair<std::string, std::string>, dinrail::livekit_transport::VideoFrameHandler>
         m_videoHandlers;
+    std::map<std::pair<std::string, std::string>, dinrail::livekit_transport::I420FrameHandler>
+        m_i420Handlers;
     std::map<std::pair<std::string, std::string>, dinrail::livekit_transport::DataFrameHandler>
         m_dataHandlers;
 };

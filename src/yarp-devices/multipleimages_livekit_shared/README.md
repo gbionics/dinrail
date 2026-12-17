@@ -27,6 +27,9 @@ bandwidth can be tuned separately for each of them.
 | room_name            | string | -       | `dinrail`       | No       | Room of the token that is created. Otherwise, if set, the device fails to open if the room of the token is different |
 | fps                  | double | Hz      | 30              | No       | Maximum rate of the images: the rate at which they are read, and the highest that a client can request |
 | max_clients          | int    | -       | 4               | No       | Maximum number of clients at the same time                                                           |
+| depth_chunk_size     | int    | bytes   | 16000           | No       | Maximum size of the chunks in which the depth images are sent, see [Wire protocol](#wire-protocol)   |
+| packing_threads      | int    | -       | 0 (OpenCV)      | No       | Maximum number of threads used to pack the depth images of the clients that request `lossy`: 0 lets OpenCV choose (usually all the cores), 1 uses the calling thread |
+| depth_video_bitrate  | int    | kbit/s  | 0 (automatic)   | No       | Bitrate of each depth image that a client requests as `lossy`. 0 is 0.35 bit per pixel at the rate of the client (at least 1000, at most 100000) |
 | max_total_pixel_rate | double | pixel/s | 0 (no limit)    | No       | Maximum sum, over all the clients and images, of `width * height * fps`                              |
 
 (*) If the parameter is missing, the environment variable in the default value column is used. Either
@@ -45,6 +48,7 @@ the token or the API key and secret are required, see [Authentication](#authenti
 | server_identity | string | -     | -               | Yes      | Identity of the participant running `dr_multipleimages_nws_livekit`                      |
 | fps             | double | Hz    | `fps` of the server | No   | Rate of all the images, at most the `fps` of the server. Without it, the server sends at its `fps` |
 | sync_tolerance  | double | s     | 0.01            | No       | Maximum difference between the stamps of two images to consider them synchronized       |
+| packing_threads | int    | -     | 0 (OpenCV)      | No       | Maximum number of threads used to unpack the `lossy` depth images: 0 lets OpenCV choose (usually all the cores), 1 uses the calling thread |
 | images          | group  | -     | -               | Yes      | One subgroup for each requested image, named as the image                                |
 
 Each subgroup of `images` has the following parameters. The rate cannot be set for a single image: all
@@ -54,6 +58,9 @@ the images are sent together, so that they are synchronized.
 |:---------------|:------:|:-----:|:-------------:|:--------:|:-----------------------------------------------------------------------------|
 | width          | int    | pixel | 0 (native)    | No       | Width of the image, together with height                                     |
 | height         | int    | pixel | 0 (native)    | No       | Height of the image, together with width                                     |
+| encoding       | string | -     | `lossless`    | No       | `lossy` sends a depth image packed in a video, see [Lossy depth](#lossy-depth)  |
+| range_m        | double | m     | 5             | No       | Only with `lossy`: distance up to which the quantization step is almost constant |
+| step_mm        | double | mm    | 2             | No       | Only with `lossy`: quantization step of the depth close to the sensor            |
 
 For example, in a `yarprobotinterface` xml file:
 
@@ -101,21 +108,37 @@ For each client, identified by the identity in its token, the server publishes:
 | Track                                     | Type  | Content                                                                          |
 |:------------------------------------------|:-----:|:---------------------------------------------------------------------------------|
 | `<client identity>/<image name>`          | video | BGR8 and BGRA8 images, as RGBA frames. The stamp is in the frame metadata: the sequence number in `frame_id` and the time in microseconds in `user_timestamp` |
-| `<client identity>/<image name>/depth`    | data  | DEPTH16 images: little-endian sequence number (32 bit), time in microseconds (64 bit), `width` and `height` (32 bit), then the pixels compressed without loss with RVL, see `encodeDepthFrame()` in `MultipleImagesLiveKitProtocol.h` |
+| `<client identity>/<image name>`          | video | DEPTH16 images that were requested as `lossy` (`"render": "packed"`), as I420 frames, see [Lossy depth](#lossy-depth). The stamp is in the frame metadata as for the other videos |
+| `<client identity>/<image name>/depth`    | data  | DEPTH16 images, in chunks: each frame has the stamp (sequence number and time in microseconds), the size of the image, and the range of pixels of the chunk, then these pixels compressed without loss with RVL, see `DepthChunk` in `MultipleImagesLiveKitProtocol.h` |
 
 The time of the stamps has the resolution of a microsecond on the network.
 
 Requests and replies of the RPC methods `dinrail.multipleimages.configure`, `.get_intrinsics`,
 `.get_frame_names` and `.get_extrinsics` are JSON, see `MultipleImagesLiveKitProtocol.h`. Video is
-compressed by LiveKit with a lossy codec and without alpha channel, while the depth is lossless
-and it uses much more bandwidth. RVL is fast, but its ratio depends on the image: expect a few times
-smaller than the raw 2 bytes per pixel, and less with noisy sensors. If the data track cannot carry
-the depth, the frames are dropped and the client reports it as not synchronized: choose a smaller
-size or a lower rate.
+compressed by LiveKit with a lossy codec and without alpha channel.
 
-The request of `configure` has two extensions that the NWC does not use, but that other clients
-(such as the web page of [dr_multipleimages_web_viewer](../dr_multipleimages_web_viewer/README.md)) do:
+The data tracks of LiveKit are lossy, and they have two limits: the frames are dropped when many of
+them are sent together (a burst of hundreds of frames per image loses almost all of them), and a
+frame larger than a packet (about 1200 bytes) is lost if any of its packets is lost. Therefore a depth
+image is compressed without loss, split in independent chunks of at most `depth_chunk_size` bytes,
+and the chunks are spread evenly over the period of the images. If the previous image has not been
+sent completely when a new one is due, the new one is skipped: it is better to have fewer complete
+images than many incomplete ones. The client puts the chunks together: the image is used only when it is
+complete, otherwise it is discarded when the next one starts to arrive, with a warning, and the
+previous one stays the most recent (no pixel is ever invented). A
+smaller chunk size loses less when a packet is lost, but it needs more frames. Even so, the depth
+uses much more bandwidth than the video: in a local test the data tracks carried about 4 to 6 MB/s,
+so a 640x480 depth image (about 300 KB with the fake camera, less with smooth sensors) at 15 Hz was
+received complete 14 times out of 15, but at 30 Hz many images are skipped or incomplete. Choose a
+smaller size or a lower rate for the depth.
 
+The request of `configure` has three extensions: the first one is used by the NWC (`encoding lossy`),
+the other two by other clients, such as the web page of
+[dr_multipleimages_web_viewer](../dr_multipleimages_web_viewer/README.md):
+
+* An image can have `"render": "packed"`, with the optional `pack_range_mm` and `pack_step_mm`: a DEPTH16
+  image with an even size is sent as a video, see [Lossy depth](#lossy-depth). The reply has the
+  parameters that the server used.
 * An image can have `"render": "colormap"`, with an optional depth range in millimetres (`range_min` and
   `range_max`, both 0 or missing for the default 200 to 5000 mm). A DEPTH16 image is then sent as a
   color video, in the track `<client identity>/<image name>` (the reply says `bgr8`), instead of the
@@ -125,6 +148,44 @@ The request of `configure` has two extensions that the NWC does not use, but tha
 The LiveKit SDK does not allow to restrict who can subscribe to the tracks of a server, so a client
 that knows the name of the tracks of another one can receive its images. Use separate rooms for
 clients that must not see each other.
+
+## Lossy depth
+
+A depth image requested with `encoding lossy` travels in a video track instead of the data track, so
+the codec of the video (with its rate control and its recovery from the loss of packets) gives a
+constant rate and a bounded bandwidth, at the price of an approximation of the depth. Unlike the lossless
+mode, no image is incomplete or skipped when the network is slow: the image is as precise as the
+bitrate (`depth_video_bitrate`) allows. The size of the image must be even.
+
+A video codec has 8 bits per sample and it adds noise, so the depth is split in two parts, see
+`DepthPacking`:
+
+* The depth is quantized with a step that is `step_mm` close to the sensor and grows with the square of
+  the distance beyond `range_m`, as the noise of the stereo and structured light sensors does. The
+  quantized value is a code up to about 3700 for the default parameters, and 0 is for the pixels without
+  measurement, that are kept.
+* The luma plane of the video has a coarse version of the code. The two chroma planes have the sine
+  and the cosine of the position of the code inside a period of a quarter of the codes, for each block of
+  2x2 pixels. The phase is much more robust to noise than a sample, so the client finds the period with
+  the luma and the fine value with the chroma. Where the chroma is not reliable (a depth edge) it only
+  uses the luma. The frames are pushed and received as I420, so the codec gets the values unchanged.
+
+Measured with the real SDK and `livekit-server --dev` on localhost (VP8, the default codec of the SDK, 30
+Hz requested), with a synthetic scene with 0.1% of noise, `LossyDepthReport` in the test of the NWC:
+
+| Scene                       | 640x480, 3.2 Mbit/s: rms error | 1280x720, 12 Mbit/s: rms error |
+|:----------------------------|:------------------------------:|:------------------------------:|
+| Floor from 0.6 to 8 m       | 14 mm                          | 28 mm                          |
+| Everything close (0.5 m)    | 2.6 mm                         | 5 mm                           |
+| Everything far (10 to 12 m) | 21 mm                          | 67 mm                          |
+| Nearly empty                | 5 mm                           | 44 mm                          |
+| Waves of 1.7 m amplitude    | 86 mm                          | 95 mm                          |
+
+The error of the very steep waves (a slope of about 280 mm per pixel) is the one of the chroma blocks,
+and a few pixels at the edges of a depth discontinuity can be wrong by a large amount, or change
+their validity: a lossy video cannot preserve them. Use the lossless encoding when this is not
+acceptable. Packing or unpacking a 720p image takes about 4 ms on a desktop CPU, using all its cores (`packing_threads` limits them). The
+rate was limited by the timer of the server on Windows (about 28 Hz for the video too).
 
 ## Authentication
 

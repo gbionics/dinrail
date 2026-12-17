@@ -24,7 +24,7 @@
  * - The server publishes, only for that client: a video track for each BGR8/BGRA8 image and a
  *   data track for each DEPTH16 image. Every frame carries the stamp of its image, so that it is
  *   never separated from it: in the metadata of the video frames (`frame_id` is the sequence
- *   number and `user_timestamp` the time in microseconds), and in the header of the depth frames.
+ *   number and `user_timestamp` the time in microseconds), and in the header of the depth chunks.
  * - The calibration (intrinsics, frame names, extrinsics) is requested through RPC.
  *
  * Requests and replies are UTF-8 JSON strings. The tracks are named after the identity of the
@@ -33,7 +33,7 @@
 namespace dinrail::multipleimages_livekit
 {
 
-inline constexpr int kProtocolVersion = 4;
+inline constexpr int kProtocolVersion = 6;
 
 inline constexpr const char* kConfigureMethod = "dinrail.multipleimages.configure";
 inline constexpr const char* kGetIntrinsicsMethod = "dinrail.multipleimages.get_intrinsics";
@@ -76,9 +76,22 @@ struct ImageRequest
     std::string render;
     double rangeMin{0.0};
     double rangeMax{0.0};
+
+    /**
+     * For a `packed` image (see kRenderPacked): distance in millimetres from which the
+     * quantization of the depth gets coarser, and quantization step close to the sensor, see
+     * DepthPackingParams. 0 for the default values of the server.
+     */
+    double packRangeMm{0.0};
+    double packStepMm{0.0};
 };
 
 inline constexpr const char* kRenderColormap = "colormap";
+/**
+ * `packed`: a DEPTH16 image is sent in a video track, as a lossy approximation that is much
+ * smaller than the lossless one, and that the client unpacks, see DepthPacking.
+ */
+inline constexpr const char* kRenderPacked = "packed";
 inline constexpr double kDefaultColormapMin = 200.0;
 inline constexpr double kDefaultColormapMax = 5000.0;
 
@@ -93,7 +106,7 @@ struct ConfigureRequest
     std::vector<ImageRequest> images;
 };
 
-/** How an image is sent: DEPTH16 images use a data track, the other ones a video track. */
+/** How an image is sent: lossless DEPTH16 images use a data track, the other ones a video track. */
 inline bool usesDataTrack(ImageFormat format)
 {
     return format == ImageFormat::DEPTH16;
@@ -107,6 +120,17 @@ struct ImageStream
     int width{0};
     int height{0};
     std::string track;
+    /** How the image was rendered, if it was, see ImageRequest. */
+    std::string render;
+    /** The parameters of the packing of a `packed` image. */
+    double packRangeMm{0.0};
+    double packStepMm{0.0};
+
+    /** The image is in a data track instead of a video track. */
+    bool onDataTrack() const
+    {
+        return usesDataTrack(format) && render != kRenderPacked;
+    }
 };
 
 struct ConfigureReply
@@ -155,26 +179,44 @@ std::string encode(const ExtrinsicsReply& reply);
 bool decode(const std::string& payload, ExtrinsicsReply& reply);
 
 /**
- * Binary payload of a data track frame with a DEPTH16 image: a little-endian header with the
- * sequence number of the stamp (32 bit), its time in microseconds (64 bit), `width` and `height`
- * (32 bit each), followed by the pixels compressed without loss with RVL (Wilson, "Fast Lossless
- * Depth Image Compression", 2017).
+ * A part of a DEPTH16 image, sent as a frame of a data track. The data tracks are lossy and a
+ * frame is lost if any of its packets is lost, so the image is split in chunks that fit in a
+ * single packet, and that are independent: whatever arrives can be used, and the pixels of the
+ * chunks that were lost have no measurement (zero).
  *
- * The pixels are read in row-major order, and they are split into runs of zeros (pixels without a
- * measurement) and runs of non-zero pixels. The stream is a sequence of nibbles (4 bits, two for
- * each byte, the first one in the low half), made of variable-length integers: each nibble has 3
- * bits of the value, from the least significant, and the high bit is set if another nibble
- * follows. For each pair of runs, it has the number of zeros, the number of non-zero pixels, and
- * for each of the latter the zigzag coding of the difference from the previous non-zero pixel (0 at
- * the start of the image, and it is kept across the runs of zeros).
+ * The payload is a little-endian header with the sequence number of the stamp (32 bit), its time
+ * in microseconds (64 bit), `width` and `height` of the whole image, and the `start` and `count`
+ * of the pixels of this chunk, in row-major order (32 bit each). It is followed by the pixels,
+ * compressed without loss with RVL (Wilson, "Fast Lossless Depth Image Compression", 2017).
  *
- * @param expectedSize If not empty, the decoding fails if the image has another size.
+ * The pixels are split into runs of zeros (pixels without a measurement) and runs of non-zero
+ * pixels. The stream is a sequence of nibbles (4 bits, two for each byte, the first one in the low
+ * half), made of variable-length integers: each nibble has 3 bits of the value, from the least
+ * significant, and the high bit is set if another nibble follows. For each pair of runs, it has the
+ * number of zeros, the number of non-zero pixels, and for each of the latter the zigzag coding of
+ * the difference from the previous non-zero pixel (0 at the start of the chunk, and it is kept
+ * across the runs of zeros).
  */
-std::vector<std::uint8_t> encodeDepthFrame(const Stamp& stamp, const cv::Mat& depth);
-bool decodeDepthFrame(const std::vector<std::uint8_t>& payload,
-                      Stamp& stamp,
-                      cv::Mat& depth,
-                      const cv::Size& expectedSize = {});
+struct DepthChunk
+{
+    Stamp stamp;
+    std::uint32_t width{0};
+    std::uint32_t height{0};
+    std::uint32_t start{0};
+    std::uint32_t count{0};
+};
+
+/** Split an image in chunks that are at most `maxChunkSize` bytes, header included. */
+std::vector<std::vector<std::uint8_t>>
+encodeDepthChunks(const Stamp& stamp, const cv::Mat& depth, std::size_t maxChunkSize);
+
+/** Read and check the header of a chunk, without decoding its pixels. */
+bool readDepthChunkHeader(const std::vector<std::uint8_t>& payload, DepthChunk& chunk);
+
+/** Decode the `chunk.count` pixels of a chunk, with the header read by readDepthChunkHeader(). */
+bool decodeDepthChunkPixels(const std::vector<std::uint8_t>& payload,
+                            const DepthChunk& chunk,
+                            std::uint16_t* pixels);
 
 } // namespace dinrail::multipleimages_livekit
 

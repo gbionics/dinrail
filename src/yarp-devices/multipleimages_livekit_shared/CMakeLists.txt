@@ -8,6 +8,8 @@ find_package(nlohmann_json REQUIRED)
 find_package(OpenSSL REQUIRED)
 
 add_library(dinrail-multipleimages-livekit STATIC
+    DepthPacking.cpp
+    DepthPacking.h
     ImageStreamTransform.cpp
     ImageStreamTransform.h
     LiveKitSdkTransport.cpp
@@ -17,6 +19,8 @@ add_library(dinrail-multipleimages-livekit STATIC
     LiveKitTransport.h
     MultipleImagesLiveKitProtocol.cpp
     MultipleImagesLiveKitProtocol.h
+    PreciseSleep.cpp
+    PreciseSleep.h
 )
 
 target_include_directories(dinrail-multipleimages-livekit

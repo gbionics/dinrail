@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <stdexcept>
 
 namespace
 {
@@ -79,6 +80,30 @@ bool DinRailMultipleImagesNWCLiveKit::parseImages(yarp::os::Searchable& config)
                                            "image, use the parameter 'fps'";
             return false;
         }
+        const std::string encoding
+            = entry->check("encoding", yarp::os::Value("lossless")).asString();
+        if (encoding != "lossless" && encoding != "lossy")
+        {
+            yCError(MULTIPLEIMAGES_NWC) << "Invalid encoding of" << request.name << ":" << encoding
+                                        << ", it must be 'lossless' or 'lossy'";
+            return false;
+        }
+        const double rangeM = entry->check("range_m", yarp::os::Value(0.0)).asFloat64();
+        const double stepMm = entry->check("step_mm", yarp::os::Value(0.0)).asFloat64();
+        if (rangeM < 0.0 || stepMm < 0.0
+            || ((entry->check("range_m") || entry->check("step_mm")) && encoding != "lossy"))
+        {
+            yCError(MULTIPLEIMAGES_NWC) << "Invalid image" << request.name
+                                        << ": 'range_m' and 'step_mm' are positive, and they "
+                                           "can be set only with the encoding 'lossy'";
+            return false;
+        }
+        if (encoding == "lossy")
+        {
+            request.render = kRenderPacked;
+            request.packRangeMm = rangeM * 1000.0;
+            request.packStepMm = stepMm;
+        }
         if (std::any_of(m_requests.begin(), m_requests.end(), [&](const ImageRequest& other) {
                 return other.name == request.name;
             }))
@@ -110,6 +135,13 @@ bool DinRailMultipleImagesNWCLiveKit::open(yarp::os::Searchable& config)
     }
     m_syncTolerance = std::chrono::round<std::chrono::nanoseconds>(
         std::chrono::duration<double>(syncTolerance));
+    m_packingThreads = config.check("packing_threads", yarp::os::Value(0)).asInt32();
+    if (m_packingThreads < 0)
+    {
+        yCError(MULTIPLEIMAGES_NWC)
+            << "Parameter 'packing_threads' cannot be negative, got" << m_packingThreads;
+        return false;
+    }
     if (!parseImages(config))
     {
         return false;
@@ -182,6 +214,16 @@ bool DinRailMultipleImagesNWCLiveKit::open(yarp::os::Searchable& config)
     for (const ImageRequest& request : m_requests)
     {
         const std::string name = request.name;
+        if (request.render == kRenderPacked)
+        {
+            room->subscribeI420(m_serverIdentity,
+                                videoTrackName(identity, name),
+                                [this, name](const I420Frame& frame,
+                                             const std::optional<FrameMetadata>& metadata) {
+                                    onPackedFrame(name, frame, metadata);
+                                });
+            continue;
+        }
         room->subscribeVideo(m_serverIdentity,
                              videoTrackName(identity, name),
                              [this, name](const std::uint8_t* rgba,
@@ -194,7 +236,7 @@ bool DinRailMultipleImagesNWCLiveKit::open(yarp::os::Searchable& config)
                             depthTrackName(identity, name),
                             [this, name](const std::vector<std::uint8_t>& payload,
                                          std::optional<std::uint64_t>) {
-                                onDepthFrame(name, payload);
+                                onDepthChunk(name, payload);
                             });
     }
 
@@ -341,6 +383,18 @@ dinrail::Status DinRailMultipleImagesNWCLiveKit::configureStreams()
         state = ImageState{};
         state.stream = stream;
         state.streamKnown = true;
+        if (stream.render == kRenderPacked)
+        {
+            try
+            {
+                state.packing.emplace(DepthPackingParams{stream.packRangeMm, stream.packStepMm},
+                                      m_packingThreads);
+            } catch (const std::invalid_argument&)
+            {
+                state.streamKnown = false;
+                return dinrail::Status(dinrail::StatusCode::DataLoss);
+            }
+        }
     }
     m_maxLag = reply.fps > 0.0 ? std::chrono::round<std::chrono::nanoseconds>(
                                      std::chrono::duration<double>(1.5 / reply.fps))
@@ -358,7 +412,7 @@ void DinRailMultipleImagesNWCLiveKit::onVideoFrame(const std::string& name,
     std::lock_guard<std::mutex> lock(m_mutex);
     const auto it = m_images.find(name);
     if (it == m_images.end() || !it->second.streamKnown || !metadata
-        || usesDataTrack(it->second.stream.format))
+        || it->second.stream.onDataTrack() || it->second.packing)
     {
         return;
     }
@@ -380,42 +434,162 @@ void DinRailMultipleImagesNWCLiveKit::onVideoFrame(const std::string& name,
     storeFrame(state, stampFromWire(metadata->sequenceNumber, metadata->timeUs), std::move(frame));
 }
 
-void DinRailMultipleImagesNWCLiveKit::onDepthFrame(const std::string& name,
+void DinRailMultipleImagesNWCLiveKit::onPackedFrame(const std::string& name,
+                                                    const I420Frame& frame,
+                                                    const std::optional<FrameMetadata>& metadata)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto it = m_images.find(name);
+    if (it == m_images.end() || !it->second.streamKnown || !metadata || !it->second.packing)
+    {
+        return;
+    }
+    ImageState& state = it->second;
+    if (frame.width != state.stream.width || frame.height != state.stream.height)
+    {
+        yCWarning(MULTIPLEIMAGES_NWC)
+            << "Dropped a frame of" << name << "with size" << frame.width << "x" << frame.height
+            << "instead of" << state.stream.width << "x" << state.stream.height;
+        return;
+    }
+
+    const int chromaRows = (frame.height + 1) / 2;
+    const int chromaCols = (frame.width + 1) / 2;
+    const cv::Mat y(frame.height,
+                    frame.width,
+                    CV_8UC1,
+                    const_cast<std::uint8_t*>(frame.y),
+                    static_cast<std::size_t>(frame.yStride));
+    const cv::Mat u(chromaRows,
+                    chromaCols,
+                    CV_8UC1,
+                    const_cast<std::uint8_t*>(frame.u),
+                    static_cast<std::size_t>(frame.uvStride));
+    const cv::Mat v(chromaRows,
+                    chromaCols,
+                    CV_8UC1,
+                    const_cast<std::uint8_t*>(frame.v),
+                    static_cast<std::size_t>(frame.uvStride));
+    cv::Mat depth;
+    state.packing->unpack(y, u, v, depth);
+    storeFrame(state, stampFromWire(metadata->sequenceNumber, metadata->timeUs), std::move(depth));
+}
+
+void DinRailMultipleImagesNWCLiveKit::onDepthChunk(const std::string& name,
                                                    const std::vector<std::uint8_t>& payload)
 {
-    cv::Size expectedSize;
+    DepthChunk chunk;
+    if (!readDepthChunkHeader(payload, chunk))
+    {
+        yCWarning(MULTIPLEIMAGES_NWC) << "Dropped a malformed depth chunk of" << name;
+        return;
+    }
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         const auto it = m_images.find(name);
-        if (it == m_images.end() || !it->second.streamKnown
-            || !usesDataTrack(it->second.stream.format))
+        if (it == m_images.end() || !it->second.streamKnown || !it->second.stream.onDataTrack()
+            || chunk.width != static_cast<std::uint32_t>(it->second.stream.width)
+            || chunk.height != static_cast<std::uint32_t>(it->second.stream.height))
         {
             return;
         }
-        expectedSize = {it->second.stream.width, it->second.stream.height};
     }
 
-    dinrail::Stamp stamp;
-    cv::Mat frame;
-    if (!decodeDepthFrame(payload, stamp, frame, expectedSize))
+    std::vector<std::uint16_t> pixels(chunk.count);
+    if (!decodeDepthChunkPixels(payload, chunk, pixels.data()))
     {
-        yCWarning(MULTIPLEIMAGES_NWC) << "Dropped a malformed depth frame of" << name;
+        yCWarning(MULTIPLEIMAGES_NWC) << "Dropped a malformed depth chunk of" << name;
         return;
     }
 
     std::lock_guard<std::mutex> lock(m_mutex);
     const auto it = m_images.find(name);
-    if (it == m_images.end() || !it->second.streamKnown || !usesDataTrack(it->second.stream.format))
+    if (it == m_images.end() || !it->second.streamKnown
+        || chunk.width != static_cast<std::uint32_t>(it->second.stream.width)
+        || chunk.height != static_cast<std::uint32_t>(it->second.stream.height))
     {
         return;
     }
-    if (frame.cols != it->second.stream.width || frame.rows != it->second.stream.height)
-    {
-        return;
-    }
-    storeFrame(it->second, stamp, std::move(frame));
+    addDepthChunk(it->second, chunk, pixels);
 }
 
+// The chunks of an image can be lost, so an image is published only when it is complete: if a newer
+// one starts to arrive first, the incomplete one is discarded. The chunks of an image arrive in
+// order, so the late ones are discarded.
+void DinRailMultipleImagesNWCLiveKit::addDepthChunk(ImageState& state,
+                                                    const DepthChunk& chunk,
+                                                    const std::vector<std::uint16_t>& pixels)
+{
+    if (state.lastFinished && chunk.stamp.time < *state.lastFinished)
+    {
+        return;
+    }
+    if (state.assembly
+        && (state.assembly->stamp.time != chunk.stamp.time
+            || state.assembly->stamp.sequenceNumber != chunk.stamp.sequenceNumber))
+    {
+        if (chunk.stamp.time < state.assembly->stamp.time)
+        {
+            return;
+        }
+        DepthAssembly previous = std::move(*state.assembly);
+        state.assembly.reset();
+        discardDepth(state, previous);
+    }
+    if (!state.assembly)
+    {
+        state.assembly = DepthAssembly{chunk.stamp,
+                                       cv::Mat::zeros(static_cast<int>(chunk.height),
+                                                      static_cast<int>(chunk.width),
+                                                      CV_16UC1),
+                                       {},
+                                       0};
+    }
+
+    DepthAssembly& assembly = *state.assembly;
+    if (!assembly.receivedChunks.insert(chunk.start).second)
+    {
+        return;
+    }
+    std::copy(pixels.begin(), pixels.end(), assembly.image.ptr<std::uint16_t>(0) + chunk.start);
+    assembly.receivedPixels += chunk.count;
+    if (assembly.receivedPixels >= assembly.image.total())
+    {
+        DepthAssembly complete = std::move(assembly);
+        state.assembly.reset();
+        finishDepth(state, std::move(complete));
+    }
+}
+
+void DinRailMultipleImagesNWCLiveKit::finishDepth(ImageState& state, DepthAssembly&& assembly)
+{
+    if (!state.lastFinished || assembly.stamp.time > *state.lastFinished)
+    {
+        state.lastFinished = assembly.stamp.time;
+    }
+    storeFrame(state, assembly.stamp, std::move(assembly.image));
+}
+
+void DinRailMultipleImagesNWCLiveKit::discardDepth(ImageState& state, const DepthAssembly& assembly)
+{
+    if (!state.lastFinished || assembly.stamp.time > *state.lastFinished)
+    {
+        state.lastFinished = assembly.stamp.time;
+    }
+
+    // Without a message, the image would just be missing
+    ++state.discardedDepth;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - state.lastDiscardWarning > std::chrono::seconds(5))
+    {
+        yCWarning(MULTIPLEIMAGES_NWC)
+            << "Discarded" << state.discardedDepth << "incomplete images of" << state.stream.name
+            << ": the data track cannot carry them, request a smaller size, a lower rate or the "
+               "lossy encoding";
+        state.discardedDepth = 0;
+        state.lastDiscardWarning = now;
+    }
+}
 void DinRailMultipleImagesNWCLiveKit::storeFrame(ImageState& state,
                                                  const dinrail::Stamp& stamp,
                                                  cv::Mat&& frame)

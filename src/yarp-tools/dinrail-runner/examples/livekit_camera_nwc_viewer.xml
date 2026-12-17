@@ -25,12 +25,15 @@
         <!-- <param name="fps">10</param> -->
         <group name="images">
             <group name="rgb">
-                <param name="width">320</param>
-                <param name="height">240</param>
+                <param name="width">0</param>
+                <param name="height">0</param>
             </group>
             <group name="depth">
-                <param name="width">160</param>
-                <param name="height">120</param>
+                <param name="width">0</param>
+                <param name="height">0</param>
+                <!-- Optional: send the depth as a video, smaller but approximated (even size only).
+                     The default is lossless -->
+                <param name="encoding">lossy</param>
             </group>
         </group>
     </device>

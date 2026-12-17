@@ -20,7 +20,8 @@ namespace
 
 using json = nlohmann::json;
 
-constexpr std::size_t kDepthHeaderSize = 3 * sizeof(std::uint32_t) + sizeof(std::uint64_t);
+// Sequence number, width, height, start and count (32 bit each) and the time (64 bit)
+constexpr std::size_t kDepthChunkHeaderSize = 5 * sizeof(std::uint32_t) + sizeof(std::uint64_t);
 constexpr std::uint64_t kMaxDepthPixels = std::uint64_t{1} << 24;
 
 json toJson(const Stamp& stamp)
@@ -170,6 +171,8 @@ std::string encode(const ConfigureRequest& request)
             entry["render"] = image.render;
             entry["range_min"] = image.rangeMin;
             entry["range_max"] = image.rangeMax;
+            entry["pack_range_mm"] = image.packRangeMm;
+            entry["pack_step_mm"] = image.packStepMm;
         }
         images.push_back(std::move(entry));
     }
@@ -199,6 +202,8 @@ bool decode(const std::string& payload, ConfigureRequest& request)
             image.render = get<std::string>(entry, "render").value_or("");
             image.rangeMin = get<double>(entry, "range_min").value_or(0.0);
             image.rangeMax = get<double>(entry, "range_max").value_or(0.0);
+            image.packRangeMm = get<double>(entry, "pack_range_mm").value_or(0.0);
+            image.packStepMm = get<double>(entry, "pack_step_mm").value_or(0.0);
             decoded.images.push_back(std::move(image));
         }
         request = std::move(decoded);
@@ -215,7 +220,10 @@ std::string encode(const ConfigureReply& reply)
                           {"format", formatToString(image.format)},
                           {"width", image.width},
                           {"height", image.height},
-                          {"track", image.track}});
+                          {"track", image.track},
+                          {"render", image.render},
+                          {"pack_range_mm", image.packRangeMm},
+                          {"pack_step_mm", image.packStepMm}});
     }
     return json{{"version", kProtocolVersion},
                 {"status", static_cast<int>(reply.status)},
@@ -260,6 +268,9 @@ bool decode(const std::string& payload, ConfigureReply& reply)
                 image.width = *width;
                 image.height = *height;
                 image.track = *track;
+                image.render = get<std::string>(entry, "render").value_or("");
+                image.packRangeMm = get<double>(entry, "pack_range_mm").value_or(0.0);
+                image.packStepMm = get<double>(entry, "pack_step_mm").value_or(0.0);
                 decoded.images.push_back(std::move(image));
             }
         }
@@ -521,104 +532,176 @@ std::int32_t unzigzag(std::uint32_t value)
     return static_cast<std::int32_t>(value >> 1) ^ -static_cast<std::int32_t>(value & 1U);
 }
 
+// Number of nibbles of a variable-length integer
+std::size_t vleLength(std::uint32_t value)
+{
+    std::size_t length = 1;
+    while (value >= 8)
+    {
+        value >>= 3;
+        ++length;
+    }
+    return length;
+}
+
 } // namespace
 
 // The pixels are compressed with RVL (Wilson, "Fast Lossless Depth Image Compression", 2017): runs
 // of pixels without a measurement (zero) alternate with runs of pixels with a measurement, that
-// are coded as the difference from the previous one.
-std::vector<std::uint8_t> encodeDepthFrame(const Stamp& stamp, const cv::Mat& depth)
+// are coded as the difference from the previous one. The image is split in segments of
+// consecutive pixels, that are compressed independently so that each of them fits in a chunk.
+std::vector<std::vector<std::uint8_t>>
+encodeDepthChunks(const Stamp& stamp, const cv::Mat& image, std::size_t maxChunkSize)
 {
-    std::vector<std::uint8_t> payload;
-    if (depth.type() != CV_16UC1 || depth.empty())
+    std::vector<std::vector<std::uint8_t>> chunks;
+    // At least a pixel, with the 8 nibbles that it needs in the worst case, must fit in a chunk
+    if (image.type() != CV_16UC1 || image.empty() || maxChunkSize < kDepthChunkHeaderSize + 4)
     {
-        return payload;
+        return chunks;
     }
-    const int width = depth.cols;
-    const int height = depth.rows;
-    payload.reserve(kDepthHeaderSize + static_cast<std::size_t>(width) * height / 2);
-    putU32(payload, static_cast<std::uint32_t>(stamp.sequenceNumber));
-    putU64(payload, stampTimeUs(stamp));
-    putU32(payload, static_cast<std::uint32_t>(width));
-    putU32(payload, static_cast<std::uint32_t>(height));
+    const cv::Mat depth = image.isContinuous() ? image : image.clone();
+    const auto* pixels = depth.ptr<std::uint16_t>(0);
+    const std::size_t total = static_cast<std::size_t>(depth.cols) * depth.rows;
+    // Available nibbles for the compressed pixels of a chunk
+    const std::size_t budget = 2 * (maxChunkSize - kDepthChunkHeaderSize);
 
-    NibbleWriter writer(payload);
-    std::int32_t previous = 0;
-    const auto at = [&](std::size_t index) {
-        return depth.ptr<std::uint16_t>(static_cast<int>(index / width))[index % width];
-    };
-    const std::size_t total = static_cast<std::size_t>(width) * height;
-    std::size_t index = 0;
-    while (index < total)
+    // A segment is a sequence of pairs, each one with a run of zeros and a run of coded pixels
+    struct Pair
     {
-        std::uint32_t zeros = 0;
-        while (index < total && at(index) == 0)
+        std::uint32_t zeros{0};
+        std::size_t firstCode{0};
+        std::size_t codeCount{0};
+    };
+    std::vector<std::uint32_t> codes;
+    std::vector<Pair> pairs;
+
+    std::size_t start = 0;
+    while (start < total)
+    {
+        codes.clear();
+        pairs.assign(1, Pair{});
+        std::size_t committed = 0; // nibbles of the pairs that are complete
+        std::size_t codeNibbles = 0; // nibbles of the codes of the last pair
+        std::int32_t previous = 0;
+
+        std::size_t index = start;
+        for (; index < total; ++index)
         {
-            ++zeros;
-            ++index;
+            const std::uint16_t value = pixels[index];
+            const Pair& pair = pairs.back();
+            const std::uint32_t code = value == 0 ? 0 : zigzag(std::int32_t{value} - previous);
+            const bool closesPair = value == 0 && pair.codeCount > 0;
+
+            // The size of the segment if this pixel is added
+            std::size_t size = committed;
+            if (closesPair)
+            {
+                size += vleLength(pair.zeros) + vleLength(pair.codeCount) + codeNibbles
+                        + vleLength(1) + vleLength(0);
+            } else if (value == 0)
+            {
+                size += vleLength(pair.zeros + 1) + vleLength(0);
+            } else
+            {
+                size += vleLength(pair.zeros) + vleLength(pair.codeCount + 1) + codeNibbles
+                        + vleLength(code);
+            }
+            if (size > budget && index > start)
+            {
+                break;
+            }
+
+            if (closesPair)
+            {
+                committed += vleLength(pair.zeros) + vleLength(pair.codeCount) + codeNibbles;
+                codeNibbles = 0;
+                pairs.push_back(Pair{1, codes.size(), 0});
+            } else if (value == 0)
+            {
+                ++pairs.back().zeros;
+            } else
+            {
+                codes.push_back(code);
+                ++pairs.back().codeCount;
+                codeNibbles += vleLength(code);
+                previous = value;
+            }
         }
-        const std::size_t runStart = index;
-        while (index < total && at(index) != 0)
+
+        std::vector<std::uint8_t> chunk;
+        chunk.reserve(maxChunkSize);
+        putU32(chunk, static_cast<std::uint32_t>(stamp.sequenceNumber));
+        putU64(chunk, stampTimeUs(stamp));
+        putU32(chunk, static_cast<std::uint32_t>(depth.cols));
+        putU32(chunk, static_cast<std::uint32_t>(depth.rows));
+        putU32(chunk, static_cast<std::uint32_t>(start));
+        putU32(chunk, static_cast<std::uint32_t>(index - start));
+        NibbleWriter writer(chunk);
+        for (const Pair& pair : pairs)
         {
-            ++index;
+            writer.writeVle(pair.zeros);
+            writer.writeVle(static_cast<std::uint32_t>(pair.codeCount));
+            for (std::size_t i = 0; i < pair.codeCount; ++i)
+            {
+                writer.writeVle(codes[pair.firstCode + i]);
+            }
         }
-        writer.writeVle(zeros);
-        writer.writeVle(static_cast<std::uint32_t>(index - runStart));
-        for (std::size_t i = runStart; i < index; ++i)
-        {
-            const std::int32_t value = at(i);
-            writer.writeVle(zigzag(value - previous));
-            previous = value;
-        }
+        chunks.push_back(std::move(chunk));
+        start = index;
     }
-    return payload;
+    return chunks;
 }
 
-bool decodeDepthFrame(const std::vector<std::uint8_t>& payload,
-                      Stamp& stamp,
-                      cv::Mat& depth,
-                      const cv::Size& expectedSize)
+bool readDepthChunkHeader(const std::vector<std::uint8_t>& payload, DepthChunk& chunk)
 {
-    if (payload.size() < kDepthHeaderSize)
+    if (payload.size() < kDepthChunkHeaderSize)
     {
         return false;
     }
-    const std::uint32_t sequenceNumber = getU32(payload.data());
-    const std::uint64_t timeUs = getU64(payload.data() + 4);
-    const std::uint32_t width = getU32(payload.data() + 12);
-    const std::uint32_t height = getU32(payload.data() + 16);
-    // Far beyond any real time, and small enough to be converted to nanoseconds
-    if (timeUs > (std::uint64_t{1} << 53))
+    const std::uint8_t* in = payload.data();
+    const std::uint32_t sequenceNumber = getU32(in);
+    const std::uint64_t timeUs = getU64(in + 4);
+    DepthChunk header;
+    header.width = getU32(in + 12);
+    header.height = getU32(in + 16);
+    header.start = getU32(in + 20);
+    header.count = getU32(in + 24);
+    const std::uint64_t pixels = std::uint64_t{header.width} * header.height;
+    // The time is far beyond any real one, and small enough to be converted to nanoseconds
+    if (timeUs > (std::uint64_t{1} << 53) || header.width == 0 || header.height == 0
+        || pixels > kMaxDepthPixels || header.count == 0 || header.start >= pixels
+        || header.count > pixels - header.start)
     {
         return false;
     }
-    const std::uint64_t pixels = std::uint64_t{width} * height;
-    if (width == 0 || height == 0 || pixels > kMaxDepthPixels)
-    {
-        return false;
-    }
-    // The size is checked before allocating the image, as a few bytes can describe a large one
-    if (!expectedSize.empty()
-        && (width != static_cast<std::uint32_t>(expectedSize.width)
-            || height != static_cast<std::uint32_t>(expectedSize.height)))
-    {
-        return false;
-    }
+    header.stamp = stampFromWire(static_cast<std::int32_t>(sequenceNumber), timeUs);
+    chunk = header;
+    return true;
+}
 
-    cv::Mat decoded(static_cast<int>(height), static_cast<int>(width), CV_16UC1, cv::Scalar(0));
-    auto* out = decoded.ptr<std::uint16_t>(0);
-    NibbleReader reader(payload.data() + kDepthHeaderSize, payload.size() - kDepthHeaderSize);
+bool decodeDepthChunkPixels(const std::vector<std::uint8_t>& payload,
+                            const DepthChunk& chunk,
+                            std::uint16_t* out)
+{
+    if (payload.size() < kDepthChunkHeaderSize)
+    {
+        return false;
+    }
+    std::fill(out, out + chunk.count, std::uint16_t{0});
+    NibbleReader reader(payload.data() + kDepthChunkHeaderSize,
+                        payload.size() - kDepthChunkHeaderSize);
     std::int32_t previous = 0;
     std::uint64_t position = 0;
-    while (position < pixels)
+    while (position < chunk.count)
     {
         std::uint32_t zeros = 0;
         std::uint32_t values = 0;
-        if (!reader.readVle(zeros) || zeros > pixels - position)
+        if (!reader.readVle(zeros) || zeros > chunk.count - position)
         {
             return false;
         }
         position += zeros;
-        if (!reader.readVle(values) || values > pixels - position)
+        if (!reader.readVle(values) || values > chunk.count - position)
         {
             return false;
         }
@@ -637,8 +720,6 @@ bool decodeDepthFrame(const std::vector<std::uint8_t>& payload,
             out[position] = static_cast<std::uint16_t>(previous);
         }
     }
-    depth = std::move(decoded);
-    stamp = stampFromWire(static_cast<std::int32_t>(sequenceNumber), timeUs);
     return true;
 }
 

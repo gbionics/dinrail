@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Generative Bionics S.R.L.
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include "DepthPacking.h"
 #include "DinRailMultipleImagesNWCLiveKit.h"
 #include "DinRailMultipleImagesNWSLiveKit.h"
 #include "ImageStreamTransform.h"
@@ -22,9 +23,12 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <set>
 #include <thread>
 
@@ -47,6 +51,7 @@ public:
         : m_serverParameters(serverParameters)
     {
         m_server.setClock([this] { return m_now; });
+        m_server.setPacedDepth(false);
         m_server.setRoomFactory([this] { return std::make_unique<mock::MockRoom>(hub, "robot"); });
         REQUIRE(openServer());
     }
@@ -257,6 +262,212 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::LocalServer", "[.livekit_serve
     server.close();
 }
 
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::LossyDepthReport", "[.livekit_lossy_report]")
+{
+    // Manual measurement with the real LiveKit SDK and `livekit-server --dev`, with the default
+    // tokens. LOSSY_WIDTH, LOSSY_HEIGHT, LOSSY_BITRATE (kbps, 0 for the default of the server) and
+    // LOSSY_SECONDS can be set. It prints the rate and the error of the received depth.
+    const auto number = [](const char* name, int fallback) {
+        const char* value = std::getenv(name);
+        return value != nullptr ? std::atoi(value) : fallback;
+    };
+    const int width = number("LOSSY_WIDTH", 640);
+    const int height = number("LOSSY_HEIGHT", 480);
+    const int seconds = number("LOSSY_SECONDS", 10);
+
+    // The scene depends on the sequence number, so the received image can be compared with it
+    const auto makeScene = [&](int sequence) {
+        cv::Mat depth(height, width, CV_16UC1, cv::Scalar(0));
+        const auto set = [&](int row, int col, double z) {
+            depth.at<std::uint16_t>(row, col)
+                = static_cast<std::uint16_t>(std::clamp(z, 0.0, 65535.0));
+        };
+        cv::RNG rng(sequence);
+        for (int row = 0; row < height; ++row)
+        {
+            for (int col = 0; col < width; ++col)
+            {
+                double z = 0.0;
+                switch (sequence % 6)
+                {
+                case 0: // a floor that gets far at the top
+                    z = 8000.0 - 7400.0 * row / height;
+                    break;
+                case 1: // something very close in front of the camera
+                    z = 500.0;
+                    break;
+                case 2: // everything far
+                    z = 12000.0 - 2000.0 * col / width;
+                    break;
+                case 3: // almost nothing
+                    z = (row < 20 && col < 20) ? 1500.0 : 0.0;
+                    break;
+                case 4: // a box on a floor, with a hole
+                    z = (row > height / 4 && row < height / 2 && col > width / 3 && col < width / 2)
+                            ? 1000.0
+                            : 8000.0 - 7400.0 * row / height;
+                    if (row > height / 2 && row < height / 2 + 30 && col < width / 4)
+                    {
+                        z = 0.0;
+                    }
+                    break;
+                default: // waves
+                    z = 2500.0 + 1700.0 * std::sin(col / 6.0) * std::cos(row / 9.0);
+                    break;
+                }
+                if (z > 0.0)
+                {
+                    z += rng.gaussian(0.001 * z);
+                }
+                set(row, col, z);
+            }
+        }
+        return depth;
+    };
+
+    std::vector<cv::Mat> scenes;
+    for (int i = 0; i < 6; ++i)
+    {
+        scenes.push_back(makeScene(i));
+    }
+    const auto scene = [&](int sequence) -> const cv::Mat& { return scenes[sequence % 6]; };
+
+    // The cost of the packing, that runs in the thread of the server and in the one of the video
+    {
+        const dinrail::multipleimages_livekit::DepthPacking packing;
+        cv::Mat y, u, v, unpacked;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < 10; ++i)
+        {
+            packing.pack(scenes[0], y, u, v);
+        }
+        const auto t1 = std::chrono::steady_clock::now();
+        for (int i = 0; i < 10; ++i)
+        {
+            packing.unpack(y, u, v, unpacked);
+        }
+        const auto t2 = std::chrono::steady_clock::now();
+        std::printf("pack %.2f ms, unpack %.2f ms\n",
+                    std::chrono::duration<double, std::milli>(t1 - t0).count() / 10,
+                    std::chrono::duration<double, std::milli>(t2 - t1).count() / 10);
+    }
+
+    yarp::os::Network network;
+    SimulatedCamera camera(width, height);
+    camera.setDepthGenerator([&](int sequence) { return scene(sequence).clone(); });
+
+    std::atomic<bool> running{true};
+    std::thread producer([&] {
+        auto next = std::chrono::steady_clock::now();
+        for (int sequence = 1; running; ++sequence)
+        {
+            camera.acquire(std::chrono::steady_clock::now().time_since_epoch(), sequence);
+            next += 33333us;
+            std::this_thread::sleep_until(next);
+        }
+    });
+    struct Joiner
+    {
+        std::atomic<bool>& running;
+        std::thread& thread;
+        ~Joiner()
+        {
+            running = false;
+            thread.join();
+        }
+    } joiner{running, producer};
+
+    DinRailMultipleImagesNWSLiveKit server;
+    yarp::os::Property serverConfig;
+    serverConfig.put("url", "ws://127.0.0.1:7880");
+    serverConfig.put("fps", 30.0);
+    serverConfig.put("depth_video_bitrate", number("LOSSY_BITRATE", 0));
+    serverConfig.put("max_total_pixel_rate", 1000000000);
+    REQUIRE(server.open(serverConfig));
+    REQUIRE(server.attach(&camera.driver()));
+
+    DinRailMultipleImagesNWCLiveKit client;
+    yarp::os::Property clientConfig;
+    clientConfig.fromString("(fps 30) (images (depth (encoding lossy)))");
+    clientConfig.put("url", "ws://127.0.0.1:7880");
+    clientConfig.put("server_identity", "robot");
+    REQUIRE(client.open(clientConfig));
+
+    // The images are only collected while receiving, as the analysis is slower than the stream
+    std::set<int> sequences;
+    std::vector<std::pair<int, cv::Mat>> samples;
+    const auto start = std::chrono::steady_clock::now();
+    const auto warmup = start + 3s;
+    dinrail::MultipleImagesData data;
+    int steady = 0;
+    while (std::chrono::steady_clock::now() < start + std::chrono::seconds(seconds + 3))
+    {
+        std::this_thread::sleep_for(1ms);
+        if (!client.getImages(data).ok() || !data.images.count("depth")
+            || data.images.at("depth").status.state() != dinrail::ImageState::VALID)
+        {
+            continue;
+        }
+        const int sequence = data.images.at("depth").stamp.sequenceNumber;
+        if (!sequences.insert(sequence).second || std::chrono::steady_clock::now() < warmup)
+        {
+            continue;
+        }
+        if (steady++ % 4 == 0)
+        {
+            samples.emplace_back(sequence, data.images.at("depth").image.clone());
+        }
+    }
+
+    std::map<int, std::vector<double>> rmsOfScene;
+    std::map<int, double> worstOfScene;
+    int mismatches = 0;
+    for (const auto& [sequence, received] : samples)
+    {
+        const cv::Mat& truth = scene(sequence);
+        double sum = 0.0;
+        int count = 0;
+        double maximum = 0.0;
+        for (int row = 0; row < height; ++row)
+        {
+            for (int col = 0; col < width; ++col)
+            {
+                const int a = truth.at<std::uint16_t>(row, col);
+                const int b = received.at<std::uint16_t>(row, col);
+                if ((a == 0) != (b == 0))
+                {
+                    ++mismatches;
+                } else if (a != 0)
+                {
+                    sum += static_cast<double>(a - b) * (a - b);
+                    maximum = std::max(maximum, static_cast<double>(std::abs(a - b)));
+                    ++count;
+                }
+            }
+        }
+        if (count > 0)
+        {
+            rmsOfScene[sequence % 6].push_back(std::sqrt(sum / count));
+            worstOfScene[sequence % 6] = std::max(worstOfScene[sequence % 6], maximum);
+        }
+    }
+    for (const auto& [index, values] : rmsOfScene)
+    {
+        std::printf("scene %d: rms %.1f mm, max %.0f mm\n",
+                    index,
+                    std::accumulate(values.begin(), values.end(), 0.0) / values.size(),
+                    worstOfScene[index]);
+    }
+    std::printf("%dx%d: %.1f fps, %d validity mismatches\n",
+                width,
+                height,
+                static_cast<double>(steady) / seconds,
+                mismatches);
+    CHECK(steady > 0);
+    client.close();
+    server.close();
+}
+
 TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::ImageStreamTransform", "[yarp::dev]")
 {
     SECTION("Native size")
@@ -389,12 +600,36 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Protocol", "[yarp::dev]")
         CHECK_FALSE(decode(R"({"version": 4, "fps": 10, "images": [{"name": "rgb"}]})", request));
     }
 
-    SECTION("Depth frames")
+    SECTION("Depth chunks")
     {
-        dinrail::Stamp stamp;
-        cv::Mat decoded;
+        // Put the chunks together, leaving without measurement the pixels of the chunks that are
+        // not in the list
+        const auto assemble = [](const std::vector<std::vector<std::uint8_t>>& chunks,
+                                 const cv::Size& size,
+                                 const std::set<std::size_t>& lost,
+                                 std::vector<dinrail::Stamp>& stamps) {
+            cv::Mat image = cv::Mat::zeros(size, CV_16UC1);
+            for (std::size_t i = 0; i < chunks.size(); ++i)
+            {
+                DepthChunk header;
+                REQUIRE(readDepthChunkHeader(chunks[i], header));
+                CHECK(header.width == static_cast<std::uint32_t>(size.width));
+                CHECK(header.height == static_cast<std::uint32_t>(size.height));
+                stamps.push_back(header.stamp);
+                if (lost.count(i) == 0)
+                {
+                    REQUIRE(decodeDepthChunkPixels(chunks[i],
+                                                   header,
+                                                   image.ptr<std::uint16_t>(0) + header.start));
+                }
+            }
+            return image;
+        };
+        std::vector<dinrail::Stamp> stamps;
+        const dinrail::Stamp sent{42'000'000ns, 7};
 
-        // A smooth image with holes and the extreme values is compressed without loss
+        // A smooth image with holes and the extreme values is compressed without loss, in small
+        // chunks that cover all the pixels
         cv::Mat depth(48, 64, CV_16UC1);
         for (int row = 0; row < depth.rows; ++row)
         {
@@ -407,64 +642,139 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Protocol", "[yarp::dev]")
         depth.at<std::uint16_t>(20, 30) = 1;
         depth.at<std::uint16_t>(20, 31) = 65535;
         depth.at<std::uint16_t>(20, 32) = 1;
-        const dinrail::Stamp sent{42'000'000ns, 7};
-        std::vector<std::uint8_t> payload = encodeDepthFrame(sent, depth);
-        REQUIRE_FALSE(payload.empty());
-        CHECK(payload.size() < 20 + depth.total() * sizeof(std::uint16_t) / 3);
-        REQUIRE(decodeDepthFrame(payload, stamp, decoded));
-        // The stamp is in the same frame as the pixels
-        CHECK(stamp.time == sent.time);
-        CHECK(stamp.sequenceNumber == 7);
-        CHECK(sameImage(depth, decoded));
-        CHECK(decodeDepthFrame(payload, stamp, decoded, cv::Size(64, 48)));
+        const auto chunks = encodeDepthChunks(sent, depth, 200);
+        REQUIRE(chunks.size() > 5);
+        for (const auto& chunk : chunks)
+        {
+            CHECK(chunk.size() <= 200);
+        }
+        CHECK(sameImage(depth, assemble(chunks, depth.size(), {}, stamps)));
+        // The stamp is in each chunk, together with the pixels
+        for (const dinrail::Stamp& stamp : stamps)
+        {
+            CHECK(stamp.time == sent.time);
+            CHECK(stamp.sequenceNumber == 7);
+        }
 
-        // Noise does not compress, but it is still lossless
+        SECTION("A lost chunk only affects its own pixels")
+        {
+            stamps.clear();
+            const cv::Mat partial = assemble(chunks, depth.size(), {3}, stamps);
+            DepthChunk lost;
+            REQUIRE(readDepthChunkHeader(chunks[3], lost));
+            const cv::Mat flat = partial.reshape(1, 1);
+            const cv::Mat expected = depth.reshape(1, 1);
+            for (int i = 0; i < flat.cols; ++i)
+            {
+                const bool inLost = i >= static_cast<int>(lost.start)
+                                    && i < static_cast<int>(lost.start + lost.count);
+                CHECK(flat.at<std::uint16_t>(i) == (inLost ? 0 : expected.at<std::uint16_t>(i)));
+            }
+        }
+
+        // Noise does not compress, but it is still lossless and it fits the chunks
         cv::Mat noise(7, 9, CV_16UC1);
         cv::RNG rng(1234);
         rng.fill(noise, cv::RNG::UNIFORM, 0, 65536);
-        REQUIRE(decodeDepthFrame(encodeDepthFrame(sent, noise), stamp, decoded));
-        CHECK(sameImage(noise, decoded));
+        const auto noiseChunks = encodeDepthChunks(sent, noise, 64);
+        for (const auto& chunk : noiseChunks)
+        {
+            CHECK(chunk.size() <= 64);
+        }
+        CHECK(sameImage(noise, assemble(noiseChunks, noise.size(), {}, stamps)));
 
-        // An image without measurements is tiny
+        // An image without measurements is tiny, a smooth one fits the size of a packet
         const cv::Mat empty = cv::Mat::zeros(480, 640, CV_16UC1);
-        payload = encodeDepthFrame(sent, empty);
-        CHECK(payload.size() < 30);
-        REQUIRE(decodeDepthFrame(payload, stamp, decoded));
-        CHECK(sameImage(empty, decoded));
+        const auto emptyChunks = encodeDepthChunks(sent, empty, 1000);
+        REQUIRE(emptyChunks.size() == 1);
+        CHECK(emptyChunks[0].size() < 40);
+        CHECK(sameImage(empty, assemble(emptyChunks, empty.size(), {}, stamps)));
 
-        payload = encodeDepthFrame(sent, depth);
-        SECTION("Truncated frames are rejected")
+        cv::Mat ramp(480, 640, CV_16UC1);
+        for (int row = 0; row < ramp.rows; ++row)
         {
-            payload.pop_back();
-            payload.pop_back();
-            CHECK_FALSE(decodeDepthFrame(payload, stamp, decoded));
-            CHECK_FALSE(decodeDepthFrame({}, stamp, decoded));
+            for (int col = 0; col < ramp.cols; ++col)
+            {
+                ramp.at<std::uint16_t>(row, col)
+                    = static_cast<std::uint16_t>(500 + 2 * col + (row % 5) + (col % 7));
+            }
         }
-
-        SECTION("An unexpected size is rejected")
+        const auto rampChunks = encodeDepthChunks(sent, ramp, 1000);
+        for (const auto& chunk : rampChunks)
         {
-            CHECK_FALSE(decodeDepthFrame(payload, stamp, decoded, cv::Size(32, 24)));
+            CHECK(chunk.size() <= 1000);
         }
+        CHECK(sameImage(ramp, assemble(rampChunks, ramp.size(), {}, stamps)));
 
-        SECTION("Invalid streams are rejected")
+        SECTION("Invalid chunks are rejected")
         {
-            // Header with a stamp of 0, and the given size
-            const auto frame = [](std::uint8_t width, std::uint8_t height, auto... stream) {
-                return std::vector<
-                    std::uint8_t>{0, 0, 0,      0, 0, 0,     0,
-                                  0, 0, 0,      0, 0, width, 0,
-                                  0, 0, height, 0, 0, 0,     static_cast<std::uint8_t>(stream)...};
+            DepthChunk header;
+            std::vector<std::uint16_t> pixels(depth.total());
+
+            std::vector<std::uint8_t> truncated = chunks[0];
+            REQUIRE(readDepthChunkHeader(truncated, header));
+            truncated.pop_back();
+            truncated.pop_back();
+            CHECK_FALSE(decodeDepthChunkPixels(truncated, header, pixels.data()));
+            CHECK_FALSE(readDepthChunkHeader({}, header));
+
+            // Header with a stamp of 0, and the given size and range of pixels
+            const auto chunk = [](std::uint8_t width,
+                                  std::uint8_t height,
+                                  std::uint8_t start,
+                                  std::uint8_t count,
+                                  auto... stream) {
+                return std::vector<std::uint8_t>{0,
+                                                 0,
+                                                 0,
+                                                 0,
+                                                 0,
+                                                 0,
+                                                 0,
+                                                 0,
+                                                 0,
+                                                 0,
+                                                 0,
+                                                 0,
+                                                 width,
+                                                 0,
+                                                 0,
+                                                 0,
+                                                 height,
+                                                 0,
+                                                 0,
+                                                 0,
+                                                 start,
+                                                 0,
+                                                 0,
+                                                 0,
+                                                 count,
+                                                 0,
+                                                 0,
+                                                 0,
+                                                 static_cast<std::uint8_t>(stream)...};
             };
-            // A 1x1 image whose only pixel would have the value -1
-            CHECK_FALSE(decodeDepthFrame(frame(1, 1, 0x10, 0x01), stamp, decoded));
-            // The stream ends before the image
-            CHECK_FALSE(decodeDepthFrame(frame(4, 4, 0x00), stamp, decoded));
-            // An image that does not have the expected size, described by a few bytes
-            CHECK_FALSE(decodeDepthFrame(frame(255, 255, 0x00), stamp, decoded, cv::Size(64, 48)));
-            // A stamp that is not a time
-            std::vector<std::uint8_t> far = frame(1, 1, 0x00, 0x00);
+            CHECK(readDepthChunkHeader(chunk(4, 4, 2, 6, 0x00), header));
+            CHECK(header.start == 2);
+            CHECK(header.count == 6);
+            CHECK_FALSE(readDepthChunkHeader(chunk(4, 4, 16, 1, 0x00), header)); // after the end
+            CHECK_FALSE(readDepthChunkHeader(chunk(4, 4, 10, 7, 0x00), header)); // past the end
+            CHECK_FALSE(readDepthChunkHeader(chunk(4, 4, 0, 0, 0x00), header)); // empty
+            CHECK_FALSE(readDepthChunkHeader(chunk(0, 4, 0, 1, 0x00), header)); // no size
+            // A large image described by a few bytes is accepted by the header (its size is
+            // checked by the client), a stamp that is not a time is not
+            CHECK(readDepthChunkHeader(chunk(255, 255, 0, 1, 0x00), header));
+            std::vector<std::uint8_t> far = chunk(1, 1, 0, 1, 0x00);
             far[11] = 0xFF;
-            CHECK_FALSE(decodeDepthFrame(far, stamp, decoded));
+            CHECK_FALSE(readDepthChunkHeader(far, header));
+
+            // A pixel that would have the value -1
+            REQUIRE(readDepthChunkHeader(chunk(1, 1, 0, 1, 0x10, 0x01), header));
+            CHECK_FALSE(
+                decodeDepthChunkPixels(chunk(1, 1, 0, 1, 0x10, 0x01), header, pixels.data()));
+            // The stream ends before the pixels
+            REQUIRE(readDepthChunkHeader(chunk(4, 4, 0, 16, 0x00), header));
+            CHECK_FALSE(decodeDepthChunkPixels(chunk(4, 4, 0, 16, 0x00), header, pixels.data()));
         }
     }
 }
@@ -602,6 +912,28 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Streaming", "[yarp::dev]")
     }
 }
 
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::PacedDepth", "[yarp::dev]")
+{
+    // The chunks of the depth are spread over the period of the images by another thread
+    Setup setup;
+    setup.server().setPacedDepth(true);
+    auto client = setup.openClient("client_a", kTwoImages);
+    REQUIRE(client);
+
+    dinrail::MultipleImagesData data;
+    setup.step(0ms);
+    REQUIRE(waitFor([&] { return client->getImages(data).ok() && data.allImagesValid(); }));
+    CHECK(sameImage(data.images.at("depth").image, setup.camera().depthImage()));
+    CHECK(data.stamp.time == setup.cameraTime());
+
+    // The next image is sent too
+    setup.step(100ms);
+    REQUIRE(waitFor([&] {
+        return client->getImages(data).ok() && data.allImagesValid()
+               && data.stamp.time == setup.cameraTime();
+    }));
+}
+
 TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::BrowserLikeClient", "[yarp::dev]")
 {
     using namespace dinrail::multipleimages_livekit;
@@ -735,6 +1067,166 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::BrowserLikeClient", "[yarp::de
     }
 }
 
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::DepthPacking", "[yarp::dev]")
+{
+    using namespace dinrail::multipleimages_livekit;
+
+    SECTION("The parameters are checked")
+    {
+        CHECK_THROWS(DepthPacking(DepthPackingParams{5000.0, 0.0}));
+        CHECK_THROWS(DepthPacking(DepthPackingParams{0.0, 2.0}));
+        CHECK_THROWS(DepthPacking(DepthPackingParams{5000.0, 200.0}));
+        CHECK_NOTHROW(DepthPacking(DepthPackingParams{5000.0, 1.0}));
+        CHECK_THROWS(DepthPacking(DepthPackingParams{}, -1));
+    }
+
+    SECTION("The number of threads does not change the result")
+    {
+        cv::Mat depth(37, 53, CV_16UC1);
+        cv::randu(depth, 0, 12000);
+        cv::Mat y, u, v, unpacked;
+        DepthPacking(DepthPackingParams{}, 0).pack(depth, y, u, v);
+        DepthPacking(DepthPackingParams{}, 0).unpack(y, u, v, unpacked);
+        for (const int threads : {1, 2, 64})
+        {
+            const DepthPacking other(DepthPackingParams{}, threads);
+            cv::Mat y2, u2, v2, unpacked2;
+            other.pack(depth, y2, u2, v2);
+            other.unpack(y2, u2, v2, unpacked2);
+            CHECK(sameImage(y, y2));
+            CHECK(sameImage(u, u2));
+            CHECK(sameImage(v, v2));
+            CHECK(sameImage(unpacked, unpacked2));
+        }
+    }
+
+    const DepthPacking packing;
+    const DepthPackingParams params = packing.params();
+    // Quantization step of a depth, that is the error that is allowed even without noise
+    const auto step = [&](double depth) {
+        return params.stepMm * (1.0 + depth * depth / (params.rangeMm * params.rangeMm));
+    };
+
+    SECTION("The codes are monotonic and invalid pixels are kept")
+    {
+        CHECK(packing.encode(0) == 0);
+        CHECK(packing.encode(1) == 1);
+        CHECK(packing.encode(65535) == packing.maxCode());
+        int previous = 0;
+        for (int depth = 1; depth < 65536; ++depth)
+        {
+            const int code = packing.encode(static_cast<std::uint16_t>(depth));
+            REQUIRE(code >= previous);
+            previous = code;
+            if (depth % 997 == 0)
+            {
+                CHECK(std::abs(packing.decode(code) - depth) <= step(depth));
+            }
+        }
+        CHECK(packing.decode(0.0) == 0.0);
+    }
+
+    // Bands at different distances, from 0.5 m to 12 m, with a gentle slope and holes. The slope
+    // of the surfaces is the one of a real scene: a steeper one makes the pixels of a block
+    // different from each other, and the precision is the one of the coarse version.
+    cv::Mat scene(48, 61, CV_16UC1);
+    const std::vector<int> bandDepths{500, 1200, 2500, 5000, 8000, 12000};
+    for (int row = 0; row < scene.rows; ++row)
+    {
+        for (int col = 0; col < scene.cols; ++col)
+        {
+            const int depth = bandDepths[col / 10] + 2 * (col % 10) + row;
+            scene.at<std::uint16_t>(row, col)
+                = (row % 11 == 5 && col % 7 < 3) ? 0 : static_cast<std::uint16_t>(depth);
+        }
+    }
+    cv::Mat y, u, v, unpacked;
+    packing.pack(scene, y, u, v);
+    CHECK(y.size() == scene.size());
+    CHECK(u.size() == cv::Size(31, 24));
+    CHECK(v.size() == u.size());
+
+    // Error in units of the quantization step of the pixels that are not close to an edge of a
+    // band, sorted, and the number of pixels that changed between valid and invalid
+    const auto errors
+        = [&](const cv::Mat& expected, const cv::Mat& actual, std::vector<double>& relative) {
+              relative.clear();
+              int validityChanges = 0;
+              for (int row = 0; row < expected.rows; ++row)
+              {
+                  for (int col = 0; col < expected.cols; ++col)
+                  {
+                      const int a = expected.at<std::uint16_t>(row, col);
+                      const int b = actual.at<std::uint16_t>(row, col);
+                      if ((a == 0) != (b == 0))
+                      {
+                          ++validityChanges;
+                      } else if (a != 0 && col % 10 >= 2 && col % 10 <= 7)
+                      {
+                          relative.push_back(std::abs(a - b) / step(a));
+                      }
+                  }
+              }
+              std::sort(relative.begin(), relative.end());
+              return validityChanges;
+          };
+
+    SECTION("Without noise the error is about the quantization step")
+    {
+        packing.unpack(y, u, v, unpacked);
+        std::vector<double> relative;
+        CHECK(errors(scene, unpacked, relative) == 0);
+        CHECK(relative.back() < 3.0);
+    }
+
+    SECTION("The error with the noise of a codec stays small")
+    {
+        cv::RNG rng(4321);
+        const auto addNoise = [&](const cv::Mat& plane, double sigma) {
+            cv::Mat noise(plane.size(), CV_32FC1);
+            rng.fill(noise, cv::RNG::NORMAL, 0.0, sigma);
+            cv::Mat noisy;
+            cv::Mat(plane).convertTo(noisy, CV_32FC1);
+            noisy += noise;
+            noisy.convertTo(noisy, CV_8UC1);
+            return noisy;
+        };
+        for (const double sigma : {1.0, 2.0})
+        {
+            packing.unpack(addNoise(y, sigma), addNoise(u, sigma), addNoise(v, sigma), unpacked);
+            std::vector<double> relative;
+            CHECK(errors(scene, unpacked, relative) == 0);
+            // The phase has an error of about one code and a half for each level of noise
+            CHECK(relative[relative.size() * 95 / 100] < 2.0 + 2.5 * sigma);
+            CHECK(relative.back() < 12.0 * sigma);
+        }
+    }
+
+    SECTION("A depth edge only costs the precision of the coarse version")
+    {
+        cv::Mat edge(16, 33, CV_16UC1);
+        for (int col = 0; col < edge.cols; ++col)
+        {
+            edge.col(col).setTo(col < 15 ? 1000 : 4000);
+        }
+        packing.pack(edge, y, u, v);
+        packing.unpack(y, u, v, unpacked);
+        for (int col = 0; col < edge.cols; ++col)
+        {
+            const int expected = edge.at<std::uint16_t>(0, col);
+            const double error = std::abs(unpacked.at<std::uint16_t>(0, col) - expected);
+            // Away from the edge the pixels are as precise as everywhere else
+            CHECK(error <= (col < 13 || col > 17 ? 1.5 : 160.0) * step(expected));
+        }
+    }
+
+    SECTION("Invalid planes are rejected")
+    {
+        CHECK_THROWS(packing.unpack(y, u.rowRange(0, 3), v, unpacked));
+        CHECK_THROWS(packing.pack(cv::Mat(4, 4, CV_8UC1), y, u, v));
+    }
+}
+
 TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::StampsTravelWithTheImages", "[yarp::dev]")
 {
     using namespace dinrail::multipleimages_livekit;
@@ -759,17 +1251,29 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::StampsTravelWithTheImages", "[
         const std::vector<std::uint8_t> rgba(4 * 4 * 4, value);
         rgbTrack->pushFrame(rgba.data(), 4, 4, {sequence, static_cast<std::uint64_t>(time.count())});
     };
-    const auto sendDepth = [&](std::chrono::microseconds time, int sequence, std::uint16_t value) {
+    // The depth image is split in two chunks, and the ones in `lost` are not sent
+    const auto sendDepth = [&](std::chrono::microseconds time,
+                               int sequence,
+                               std::uint16_t value,
+                               const std::set<std::size_t>& lost = {}) {
         const cv::Mat depth(4, 4, CV_16UC1, cv::Scalar(value));
-        depthTrack->push(encodeDepthFrame(dinrail::Stamp{time, sequence}, depth),
-                         static_cast<std::uint64_t>(time.count()));
+        auto chunks = encodeDepthChunks(dinrail::Stamp{time, sequence}, depth, 36);
+        REQUIRE(chunks.size() == 2);
+        for (std::size_t i = 0; i < chunks.size(); ++i)
+        {
+            if (lost.count(i) == 0)
+            {
+                depthTrack->push(std::move(chunks[i]), static_cast<std::uint64_t>(time.count()));
+            }
+        }
     };
 
     DinRailMultipleImagesNWCLiveKit client;
     client.setRoomFactory([&] { return std::make_unique<mock::MockRoom>(hub, "c"); });
     yarp::os::Property config;
     config.fromString("(fps 10) (images (rgb (width 4) (height 4)) (depth (width 4) (height 4))) "
-                      "(server_identity robot) (room_name test_room) (url ws://mock) (token t)");
+                      "(server_identity robot) (room_name test_room) "
+                      "(url ws://mock) (token t)");
     REQUIRE(client.open(config));
 
     dinrail::MultipleImagesData data;
@@ -829,8 +1333,29 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::StampsTravelWithTheImages", "[
     REQUIRE(client.getImages(data).ok());
     CHECK(data.allImagesValid());
     CHECK(data.stamp.time == 500ms);
-}
 
+    // Some chunks of a depth image are lost: the image is never used, not even after the next one
+    // starts to arrive, and the client keeps the previous one
+    sendRgb(600ms, 6, 60);
+    sendDepth(600ms, 6, 6000, {1});
+    sendRgb(700ms, 7, 70);
+    sendDepth(700ms, 7, 7000, {0});
+    sendRgb(800ms, 8, 80);
+    sendDepth(800ms, 8, 8000);
+    REQUIRE(client.getImages(data).ok());
+    CHECK(data.allImagesValid());
+    CHECK(data.stamp.time == 800ms);
+    CHECK(depthValue() == 8000);
+
+    sendRgb(900ms, 9, 90);
+    sendDepth(900ms, 9, 9000, {1});
+    sendRgb(1000ms, 10, 100);
+    REQUIRE(client.getImages(data).ok());
+    CHECK(data.stamp.time == 1000ms);
+    CHECK(data.images.at("depth").status.state() == dinrail::ImageState::NOT_SYNCHRONIZED);
+    CHECK(data.images.at("depth").stamp.time == 800ms);
+    CHECK(depthValue() == 8000);
+}
 TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::SourceDescription", "[yarp::dev]")
 {
     Setup setup;
@@ -896,6 +1421,93 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::MultipleClients", "[yarp::dev]
     full->close();
     setup.settle();
     CHECK(setup.hub.trackNames().empty());
+}
+
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::LossyDepth", "[yarp::dev]")
+{
+    Setup setup;
+    auto lossy = setup.openClient("client_a",
+                                  "(fps 10) (images (depth (encoding lossy)) (rgb (width 32) "
+                                  "(height 24)))");
+    REQUIRE(lossy);
+    auto lossless = setup.openClient("client_b", "(fps 10) (images (depth))");
+    REQUIRE(lossless);
+
+    // The depth is a video: no data track, and its bitrate depends on the size of the image
+    const auto tracks = setup.hub.trackNames();
+    CHECK(std::find(tracks.begin(), tracks.end(), "client_a/depth") != tracks.end());
+    CHECK(std::find(tracks.begin(), tracks.end(), "client_a/depth/depth") == tracks.end());
+    CHECK(setup.hub.bitrateOf("robot/client_a/depth") == 1000);
+    CHECK(setup.hub.bitrateOf("robot/client_a/rgb") == 0);
+
+    setup.step(0ms);
+    dinrail::MultipleImagesData data;
+    REQUIRE(lossy->getImages(data).ok());
+    CHECK(data.allImagesValid());
+    CHECK(data.stamp.time == setup.cameraTime());
+    const dinrail::ImageSample& depth = data.images.at("depth");
+    CHECK(depth.stamp.time == setup.cameraTime());
+    CHECK(depth.stamp.sequenceNumber == setup.sequence());
+    REQUIRE(dinrail::hasImageFormat(depth.image, dinrail::ImageFormat::DEPTH16));
+
+    // The pixels without measurement are kept, the others are approximated
+    const cv::Mat expected = setup.camera().depthImage();
+    REQUIRE(depth.image.size() == expected.size());
+    double worst = 0.0;
+    for (int row = 0; row < expected.rows; ++row)
+    {
+        for (int col = 0; col < expected.cols; ++col)
+        {
+            const int wanted = expected.at<std::uint16_t>(row, col);
+            const int received = depth.image.at<std::uint16_t>(row, col);
+            CHECK((wanted == 0) == (received == 0));
+            if (wanted != 0)
+            {
+                worst = std::max(worst, static_cast<double>(std::abs(received - wanted)));
+            }
+        }
+    }
+    // The rows of the camera are 100 mm apart, which is a steep slope for the chroma planes
+    CHECK(worst < 120.0);
+
+    // The same image is lossless for the other client
+    REQUIRE(lossless->getImages(data).ok());
+    CHECK(sameImage(data.images.at("depth").image, expected));
+
+    SECTION("The parameters are used")
+    {
+        auto precise = setup.openClient("client_c",
+                                        "(fps 10) (images (depth (encoding lossy) (range_m 3) "
+                                        "(step_mm 1)))");
+        REQUIRE(precise);
+        setup.step(100ms);
+        REQUIRE(precise->getImages(data).ok());
+        CHECK(data.allImagesValid());
+    }
+
+    SECTION("A bitrate can be set")
+    {
+        Setup other("(depth_video_bitrate 4000)");
+        auto client = other.openClient("c", "(fps 10) (images (depth (encoding lossy)))");
+        REQUIRE(client);
+        CHECK(other.hub.bitrateOf("robot/c/depth") == 4000);
+    }
+
+    SECTION("Invalid requests")
+    {
+        // Not a depth image, odd size, invalid parameters
+        CHECK_FALSE(setup.openClient("c", "(fps 10) (images (rgb (encoding lossy)))"));
+        CHECK_FALSE(setup.openClient("c", "(fps 10) (images (depth (encoding other)))"));
+        CHECK_FALSE(setup.openClient("c", "(fps 10) (images (depth (range_m 3)))"));
+        CHECK_FALSE(setup.openClient("c",
+                                     "(fps 10) (images (depth (encoding lossy) (width 31) "
+                                     "(height 23)))"));
+        CHECK_FALSE(
+            setup.openClient("c", "(fps 10) (images (depth (encoding lossy) (step_mm -1)))"));
+        CHECK_FALSE(
+            setup.openClient("c", "(fps 10) (images (depth (encoding lossy) (step_mm 1000)))"));
+        CHECK_FALSE(setup.openClient("c", "(packing_threads -1) (fps 10) (images (depth))"));
+    }
 }
 
 TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Rejections", "[yarp::dev]")

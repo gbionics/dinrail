@@ -18,6 +18,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <vector>
 
@@ -103,20 +104,32 @@ public:
         depth.stamp = data.stamp;
         if (depthState != dinrail::ImageState::MISSING)
         {
-            depth.image = cv::Mat(m_height, m_width, CV_16UC1);
-            for (int row = 0; row < m_height; ++row)
+            if (m_depthGenerator)
             {
-                for (int col = 0; col < m_width; ++col)
+                depth.image = m_depthGenerator(sequence);
+            } else
+            {
+                depth.image = cv::Mat(m_height, m_width, CV_16UC1);
+                for (int row = 0; row < m_height; ++row)
                 {
-                    // Some pixels have no measurement.
-                    depth.image.at<std::uint16_t>(row, col)
-                        = col % 5 == 0 ? 0 : static_cast<std::uint16_t>(1000 + col + 100 * row);
+                    for (int col = 0; col < m_width; ++col)
+                    {
+                        // Some pixels have no measurement.
+                        depth.image.at<std::uint16_t>(row, col)
+                            = col % 5 == 0 ? 0 : static_cast<std::uint16_t>(1000 + col + 100 * row);
+                    }
                 }
             }
             std::lock_guard<std::mutex> lock(m_mutex);
             m_depth = depth.image.clone();
         }
         REQUIRE(m_simulation->setImages(data).ok());
+    }
+
+    // Replace the depth image with the one of the generator, that depends on the sequence number
+    void setDepthGenerator(std::function<cv::Mat(int)> generator)
+    {
+        m_depthGenerator = std::move(generator);
     }
 
     cv::Mat depthImage()
@@ -137,6 +150,7 @@ private:
     dinrail::IMultipleImagesSimulation* m_simulation{nullptr};
     std::mutex m_mutex;
     cv::Mat m_depth;
+    std::function<cv::Mat(int)> m_depthGenerator;
 };
 
 } // namespace mock

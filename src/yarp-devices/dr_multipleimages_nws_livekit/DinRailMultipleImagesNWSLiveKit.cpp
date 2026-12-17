@@ -4,6 +4,7 @@
 #include "DinRailMultipleImagesNWSLiveKit.h"
 
 #include "MultipleImagesLiveKitProtocol.h"
+#include "PreciseSleep.h"
 
 #include "LiveKitToken.h"
 
@@ -14,6 +15,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <numeric>
 
 namespace
@@ -22,6 +24,9 @@ YARP_LOG_COMPONENT(MULTIPLEIMAGES_NWS, "dinrail.devices.dr_multipleimages_nws_li
 
 using namespace dinrail::livekit_transport;
 using namespace dinrail::multipleimages_livekit;
+
+// Bits per pixel of the bitrate of a depth image packed in a video, if it is not set
+constexpr double kPackedBitsPerPixel = 0.35;
 
 // Map the depth between min and max (the near values are warm) to colors, with the pixels without a
 // measurement in black. The output is a BGR image.
@@ -71,6 +76,107 @@ void DinRailMultipleImagesNWSLiveKit::setClock(
     m_clock = std::move(clock);
 }
 
+void DinRailMultipleImagesNWSLiveKit::setPacedDepth(bool paced)
+{
+    m_pacedDepth = paced;
+}
+
+struct DinRailMultipleImagesNWSLiveKit::DepthChannel
+{
+    explicit DepthChannel(std::unique_ptr<IDataTrackPublisher> publisher)
+        : track(std::move(publisher))
+    {
+    }
+
+    std::unique_ptr<IDataTrackPublisher> track;
+    // Chunks that are waiting to be sent
+    std::atomic<int> pending{0};
+};
+
+class DinRailMultipleImagesNWSLiveKit::DepthSender
+{
+public:
+    struct Item
+    {
+        std::weak_ptr<DepthChannel> channel;
+        std::vector<std::uint8_t> payload;
+        std::uint64_t timeUs{0};
+        std::chrono::steady_clock::time_point due;
+    };
+
+    DepthSender()
+        : m_thread([this] { run(); })
+    {
+    }
+
+    ~DepthSender()
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_stop = true;
+        }
+        m_condition.notify_all();
+        m_thread.join();
+    }
+
+    void enqueue(std::vector<Item>&& items)
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            for (Item& item : items)
+            {
+                m_queue.push_back(std::move(item));
+            }
+        }
+        m_condition.notify_all();
+    }
+
+private:
+    void run()
+    {
+        // The frames are dropped when many of them are sent together, so the pushes are always
+        // separated by a minimum time, even if the thread was late.
+        constexpr auto kMinGap = std::chrono::milliseconds(1);
+        auto lastPush = std::chrono::steady_clock::now();
+        std::unique_lock<std::mutex> lock(m_mutex);
+        while (!m_stop)
+        {
+            if (m_queue.empty())
+            {
+                m_condition.wait(lock);
+                continue;
+            }
+            const auto ready = std::max(m_queue.front().due, lastPush + kMinGap);
+            const auto now = std::chrono::steady_clock::now();
+            if (now < ready)
+            {
+                // The wait of the condition variable is coarser than the sleep
+                lock.unlock();
+                preciseSleep(ready - now);
+                lock.lock();
+                continue;
+            }
+            Item item = std::move(m_queue.front());
+            m_queue.pop_front();
+            lock.unlock();
+            // The channel is gone if the client was removed
+            if (const auto channel = item.channel.lock())
+            {
+                channel->track->push(std::move(item.payload), item.timeUs);
+                --channel->pending;
+            }
+            lastPush = std::chrono::steady_clock::now();
+            lock.lock();
+        }
+    }
+
+    std::mutex m_mutex;
+    std::condition_variable m_condition;
+    std::deque<Item> m_queue;
+    bool m_stop{false};
+    std::thread m_thread;
+};
+
 bool DinRailMultipleImagesNWSLiveKit::open(yarp::os::Searchable& config)
 {
     close();
@@ -106,6 +212,28 @@ bool DinRailMultipleImagesNWSLiveKit::open(yarp::os::Searchable& config)
         return false;
     }
     m_maxClients = static_cast<std::size_t>(maxClients);
+    const int depthChunkSize = config.check("depth_chunk_size", yarp::os::Value(16000)).asInt32();
+    if (depthChunkSize < 100 || depthChunkSize > 60000)
+    {
+        yCError(MULTIPLEIMAGES_NWS)
+            << "Parameter 'depth_chunk_size' must be between 100 and 60000, got" << depthChunkSize;
+        return false;
+    }
+    m_depthChunkSize = static_cast<std::size_t>(depthChunkSize);
+    m_packingThreads = config.check("packing_threads", yarp::os::Value(0)).asInt32();
+    if (m_packingThreads < 0)
+    {
+        yCError(MULTIPLEIMAGES_NWS)
+            << "Parameter 'packing_threads' cannot be negative, got" << m_packingThreads;
+        return false;
+    }
+    m_depthVideoBitrateKbps = config.check("depth_video_bitrate", yarp::os::Value(0)).asInt32();
+    if (m_depthVideoBitrateKbps < 0)
+    {
+        yCError(MULTIPLEIMAGES_NWS)
+            << "Parameter 'depth_video_bitrate' cannot be negative, got" << m_depthVideoBitrateKbps;
+        return false;
+    }
     m_maxTotalPixelRate = config.check("max_total_pixel_rate", yarp::os::Value(0.0)).asFloat64();
     if (m_maxTotalPixelRate < 0.0)
     {
@@ -167,6 +295,7 @@ bool DinRailMultipleImagesNWSLiveKit::open(yarp::os::Searchable& config)
         std::lock_guard<std::mutex> lock(m_jobsMutex);
         m_stopWorker = false;
     }
+    m_depthSender = std::make_unique<DepthSender>();
     m_worker = std::thread(&DinRailMultipleImagesNWSLiveKit::workerLoop, this);
     return true;
 }
@@ -176,6 +305,7 @@ bool DinRailMultipleImagesNWSLiveKit::close()
     detach();
     stopWorker();
     removeAllClients();
+    m_depthSender.reset();
 
     std::unique_ptr<IRoom> room;
     {
@@ -287,7 +417,46 @@ void DinRailMultipleImagesNWSLiveKit::publishToClient(Client& client,
         const dinrail::Stamp stamp = sample->second.status ? m_data.stamp : sample->second.stamp;
         if (image.sentAsData())
         {
-            image.depth->push(encodeDepthFrame(stamp, image.resized), stampTimeUs(stamp));
+            // The chunks of an image are spread over the period, as the data tracks drop the frames
+            // when many are sent together. If the previous image is still being sent, this one is
+            // skipped: it is better to have fewer complete images than many incomplete ones.
+            if (image.depth->pending > 0)
+            {
+                continue;
+            }
+            auto chunks = encodeDepthChunks(stamp, image.resized, m_depthChunkSize);
+            if (!m_pacedDepth)
+            {
+                for (std::vector<std::uint8_t>& chunk : chunks)
+                {
+                    image.depth->track->push(std::move(chunk), stampTimeUs(stamp));
+                }
+                continue;
+            }
+            const auto first = std::chrono::steady_clock::now();
+            const auto spacing = client.interval / std::max<std::size_t>(chunks.size(), 1);
+            std::vector<DepthSender::Item> items;
+            items.reserve(chunks.size());
+            for (std::size_t i = 0; i < chunks.size(); ++i)
+            {
+                items.push_back({image.depth,
+                                 std::move(chunks[i]),
+                                 stampTimeUs(stamp),
+                                 first
+                                     + static_cast<std::chrono::steady_clock::duration>(
+                                         spacing * static_cast<std::int64_t>(i))});
+            }
+            image.depth->pending += static_cast<int>(items.size());
+            m_depthSender->enqueue(std::move(items));
+        } else if (image.packed)
+        {
+            image.packing->pack(image.resized, image.packY, image.packU, image.packV);
+            image.video->pushI420(image.packY.data,
+                                  image.packU.data,
+                                  image.packV.data,
+                                  image.packY.cols,
+                                  image.packY.rows,
+                                  {stamp.sequenceNumber, stampTimeUs(stamp)});
         } else
         {
             if (image.colormap)
@@ -345,6 +514,7 @@ void DinRailMultipleImagesNWSLiveKit::publishClient(const std::string& identity,
         bool data;
         cv::Size size;
         double fps;
+        int bitrateKbps;
     };
     IRoom* room = nullptr;
     std::vector<TrackSpec> specs;
@@ -358,8 +528,17 @@ void DinRailMultipleImagesNWSLiveKit::publishClient(const std::string& identity,
         room = m_room.get();
         for (const ClientImage& image : client->second.images)
         {
-            specs.push_back(
-                {image.name, image.sentAsData(), image.transform.size(), client->second.fps});
+            const cv::Size size = image.transform.size();
+            // A packed depth needs much more than the default bitrate of the room. Unless it is
+            // set, it is a fraction of the bits per pixel of the raw image, with a minimum.
+            const int bitrate = !image.packed ? 0
+                                : m_depthVideoBitrateKbps > 0
+                                    ? m_depthVideoBitrateKbps
+                                    : std::clamp(static_cast<int>(kPackedBitsPerPixel * size.area()
+                                                                  * client->second.fps / 1000.0),
+                                                 1000,
+                                                 100000);
+            specs.push_back({image.name, image.sentAsData(), size, client->second.fps, bitrate});
         }
     }
 
@@ -377,7 +556,8 @@ void DinRailMultipleImagesNWSLiveKit::publishClient(const std::string& identity,
             videos[i] = room->publishVideoTrack(videoTrackName(identity, specs[i].name),
                                                 specs[i].size.width,
                                                 specs[i].size.height,
-                                                specs[i].fps);
+                                                specs[i].fps,
+                                                specs[i].bitrateKbps);
             published = videos[i] != nullptr;
         }
     }
@@ -404,7 +584,11 @@ void DinRailMultipleImagesNWSLiveKit::publishClient(const std::string& identity,
         for (std::size_t i = 0; i < specs.size(); ++i)
         {
             client->second.images[i].video = std::move(videos[i]);
-            client->second.images[i].depth = std::move(depths[i]);
+            if (depths[i])
+            {
+                client->second.images[i].depth
+                    = std::make_shared<DepthChannel>(std::move(depths[i]));
+            }
         }
         client->second.ready = true;
     }
@@ -612,12 +796,16 @@ std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& 
         image.transform = *transform;
         if (!requested.render.empty())
         {
-            if (requested.render != kRenderColormap || *format != dinrail::ImageFormat::DEPTH16)
+            if ((requested.render != kRenderColormap && requested.render != kRenderPacked)
+                || *format != dinrail::ImageFormat::DEPTH16)
             {
                 return reject(dinrail::StatusCode::InvalidArgument,
                               "The rendering of " + requested.name
                                   + " is unknown or it is not a depth image");
             }
+        }
+        if (requested.render == kRenderColormap)
+        {
             const bool defaultRange = requested.rangeMin == 0.0 && requested.rangeMax == 0.0;
             if (!defaultRange
                 && !(requested.rangeMin >= 0.0 && requested.rangeMax > requested.rangeMin))
@@ -628,6 +816,35 @@ std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& 
             image.colormap = true;
             image.rangeMin = defaultRange ? kDefaultColormapMin : requested.rangeMin;
             image.rangeMax = defaultRange ? kDefaultColormapMax : requested.rangeMax;
+        } else if (requested.render == kRenderPacked)
+        {
+            const cv::Size size = transform->size();
+            if (size.width % 2 != 0 || size.height % 2 != 0)
+            {
+                return reject(dinrail::StatusCode::InvalidArgument,
+                              "The size of " + requested.name
+                                  + " must be even to pack it in a video");
+            }
+            DepthPackingParams params;
+            if (requested.packRangeMm != 0.0)
+            {
+                params.rangeMm = requested.packRangeMm;
+            }
+            if (requested.packStepMm != 0.0)
+            {
+                params.stepMm = requested.packStepMm;
+            }
+            try
+            {
+                image.packing.emplace(params, m_packingThreads);
+            } catch (const std::invalid_argument& e)
+            {
+                return reject(dinrail::StatusCode::InvalidArgument,
+                              "The packing of " + requested.name + " is not valid: " + e.what());
+            }
+            image.packed = true;
+            image.packRangeMm = params.rangeMm;
+            image.packStepMm = params.stepMm;
         }
         client.pixelRate += static_cast<double>(transform->size().area()) * client.fps;
         client.images.push_back(std::move(image));
@@ -654,13 +871,18 @@ std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& 
     for (const ClientImage& image : client.images)
     {
         const cv::Size size = image.transform.size();
-        reply.images.push_back({image.name,
-                                // A depth image rendered with colors is sent as a color video
-                                image.colormap ? dinrail::ImageFormat::BGR8 : image.format,
-                                size.width,
-                                size.height,
-                                image.sentAsData() ? depthTrackName(caller, image.name)
-                                                   : videoTrackName(caller, image.name)});
+        ImageStream stream;
+        stream.name = image.name;
+        // A depth image rendered with colors is sent as a color video
+        stream.format = image.colormap ? dinrail::ImageFormat::BGR8 : image.format;
+        stream.width = size.width;
+        stream.height = size.height;
+        stream.track = image.sentAsData() ? depthTrackName(caller, image.name)
+                                          : videoTrackName(caller, image.name);
+        stream.render = image.colormap ? kRenderColormap : image.packed ? kRenderPacked : "";
+        stream.packRangeMm = image.packRangeMm;
+        stream.packStepMm = image.packStepMm;
+        reply.images.push_back(std::move(stream));
     }
     reply.fps = client.fps;
 

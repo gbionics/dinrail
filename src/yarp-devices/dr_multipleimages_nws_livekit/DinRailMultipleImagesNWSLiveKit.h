@@ -4,6 +4,7 @@
 #ifndef DINRAIL_MULTIPLEIMAGES_NWS_LIVEKIT_H
 #define DINRAIL_MULTIPLEIMAGES_NWS_LIVEKIT_H
 
+#include "DepthPacking.h"
 #include "ImageStreamTransform.h"
 #include "LiveKitTransport.h"
 #include "MultipleImagesLiveKitProtocol.h"
@@ -51,6 +52,9 @@
  * | room_name            | string | -      | `dinrail`      | No       | Room of the token that is created. Otherwise, if set, the device fails to open if the room of the token is different |
  * | fps                  | double | Hz     | 30             | No       | Maximum rate of the images: the rate at which the images are read, and the highest that a client can request |
  * | max_clients          | int    | -      | 4              | No       | Maximum number of clients streaming at the same time                                                         |
+ * | depth_chunk_size     | int    | bytes  | 16000          | No       | Maximum size of the chunks in which the depth images are sent, see below                                     |
+ * | packing_threads      | int    | -      | 0 (OpenCV)     | No       | Maximum number of threads used to pack the depth images of the clients that request `lossy`: 0 lets OpenCV choose (usually all the cores), 1 uses the calling thread |
+ * | depth_video_bitrate  | int    | kbit/s | 0 (automatic)  | No       | Bitrate of each depth image that a client requests as `lossy` (packed in a video). 0 is 0.35 bit per pixel at the rate of the client |
  * | max_total_pixel_rate | double | pixel/s| 0 (no limit)   | No       | Maximum sum, over all the clients and images, of `width * height * fps`                                      |
  *
  * (*) If the parameter is missing, the environment variable in the default value column is used. The
@@ -65,7 +69,12 @@
  * The images are streamed as follows:
  * - BGR8 and BGRA8 images use a video track named `<client identity>/<image name>`;
  * - DEPTH16 images use a data track named `<client identity>/<image name>/depth`, with the
- *   losslessly compressed 16-bit values, see `MultipleImagesLiveKitProtocol.h`;
+ *   losslessly compressed 16-bit values, split in independent chunks, see
+ *   `MultipleImagesLiveKitProtocol.h`. The data tracks are lossy, and the frames are dropped when
+ *   too many are sent together: the chunks of an image are spread over the period of the images,
+ *   and an image is skipped if the previous one has not been sent completely yet. A frame is also
+ *   lost if any of its packets (about 1200 bytes) is lost, so a smaller chunk size loses less
+ *   when a packet is lost, but it needs more frames;
  * - every frame carries the stamp of its image.
  *
  * Video tracks are encoded by LiveKit with a lossy codec and without alpha channel.
@@ -113,6 +122,12 @@ public:
     void setClock(std::function<std::chrono::steady_clock::time_point()> clock);
 
     /**
+     * @brief Send the chunks of the depth images immediately, instead of spreading them over the
+     * period of the images. Used for testing, where the time is not real.
+     */
+    void setPacedDepth(bool paced);
+
+    /**
      * @brief Wait until the tracks of the clients have been published or removed.
      *
      * The tracks are published asynchronously after a request, as the LiveKit SDK does not allow to
@@ -153,6 +168,11 @@ public:
     SourceDescription describeSource();
 
 private:
+    // The depth data track of a client image, and the chunks that are waiting to be sent
+    struct DepthChannel;
+    // Thread that sends the chunks of the depth images at the time that is due
+    class DepthSender;
+
     struct ClientImage
     {
         std::string name;
@@ -162,8 +182,16 @@ private:
         bool colormap{false};
         double rangeMin{0.0};
         double rangeMax{0.0};
+        // A DEPTH16 image packed in a video, as a lossy approximation
+        bool packed{false};
+        std::optional<dinrail::multipleimages_livekit::DepthPacking> packing;
+        double packRangeMm{0.0};
+        double packStepMm{0.0};
+        cv::Mat packY;
+        cv::Mat packU;
+        cv::Mat packV;
         std::unique_ptr<dinrail::livekit_transport::IVideoTrackPublisher> video;
-        std::unique_ptr<dinrail::livekit_transport::IDataTrackPublisher> depth;
+        std::shared_ptr<DepthChannel> depth;
         cv::Mat resized;
         cv::Mat gray;
         cv::Mat color;
@@ -172,7 +200,7 @@ private:
         // The image is sent with a data track instead of a video track
         bool sentAsData() const
         {
-            return dinrail::multipleimages_livekit::usesDataTrack(format) && !colormap;
+            return dinrail::multipleimages_livekit::usesDataTrack(format) && !colormap && !packed;
         }
     };
 
@@ -228,6 +256,11 @@ private:
 
     double m_period{0.033};
     std::size_t m_maxClients{4};
+    std::size_t m_depthChunkSize{16000};
+    int m_depthVideoBitrateKbps{0};
+    int m_packingThreads{0};
+    bool m_pacedDepth{true};
+    std::unique_ptr<DepthSender> m_depthSender;
     double m_maxTotalPixelRate{0.0};
 };
 
