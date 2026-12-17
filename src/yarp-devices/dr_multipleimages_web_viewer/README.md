@@ -22,7 +22,14 @@ It is built with the other LiveKit devices, if dinrail is compiled with `DINRAIL
 3. Open <http://localhost:8080> in a browser.
 
 The page shows a card for each image of the camera, with its state (`valid`, `not synchronized` or
-`missing`), format, size, stamp, and the size and rate that the browser receives. A checkbox turns
+`missing`), format, size, stamp, and the size and rate of the video displayed by the browser.
+The rate has two measured values, both over the last seconds: `@ X fps` is how many times per second
+the stamp of the image really changes, sampled by the device at its `fps`, and `(Y frames/s
+received)` is how many video frames the browser displays. They differ when the camera is slower than
+the device, or stops: the device keeps sending the last image, so `Y` can stay high while `X` is `0.0`.
+`X` is `-` until it is measured (a couple of seconds after the first browser connects). **Zoom** shrinks
+the view without changing the stream resolution or rate.
+A checkbox turns
 each image on and off: images that are off are not read, rendered or sent to that browser, and their
 card says `off` instead of the state and stamp. DEPTH16
 images are shown with colors (near is warm, far is cold, black has no measurement).
@@ -47,6 +54,10 @@ identities must be different: set `server_identity` of the viewer to something o
 | api_secret           | string | -       | `LIVEKIT_API_SECRET`                     | Yes (*)  | API secret of the LiveKit server, to sign the tokens. It is never sent to the browsers          |
 | token_validity       | double | s       | 600                                      | No       | Time in which the token of a browser can be used to join the room                               |
 | fps                  | double | Hz      | 30                                       | No       | Maximum rate of the images, it limits the rate of the browsers                                  |
+| fps_options          | list of doubles | Hz | `(1 5 10 15 30)`                      | No       | Positive values offered by the Rate control                                                     |
+| default_fps          | double | Hz      | 10                                       | No       | Initial Rate selection, still limited by `fps`                                                  |
+| width_options        | list of ints | px | `(0 1280 640 320)`                      | No       | Maximum widths offered by the Size control; `0` means native resolution                         |
+| default_width        | int    | px      | 640                                      | No       | Initial Size selection; `0` means native resolution                                            |
 | max_clients          | int    | -       | 8                                        | No       | Maximum number of browsers at the same time                                                     |
 | max_total_pixel_rate | double | pixel/s | 0 (no limit)                             | No       | Maximum sum, over all the browsers and images, of `width * height * fps`                        |
 | depth_min            | double | mm      | 200                                      | No       | Nearest distance of the colors used for the depth images                                        |
@@ -54,6 +65,17 @@ identities must be different: set `server_identity` of the viewer to something o
 
 (*) If `api_key` and `api_secret` are missing and `url` is on this machine, the default credentials of
 `livekit-server --dev` (`devkey` and `secret`) are used, with a warning. Otherwise the device does not open.
+
+If a custom list does not include the built-in initial selection and no explicit default is set,
+the first item is selected. An explicit default is added to the list if not already present.
+For example, in a `dinrail-runner` device configuration:
+
+```xml
+<param name="fps_options">(2 5 12.5)</param>
+<param name="default_fps">5</param>
+<param name="width_options">(0 960 480)</param>
+<param name="default_width">480</param>
+```
 
 If `public_url` is not set, the browsers connect to the LiveKit server at the same host that they used to
 open the page, with the scheme and port of `url`, if `url` is on this machine. For example, with
@@ -65,8 +87,8 @@ connects to `ws://192.168.1.10:7880`. A `url` of another machine is used as it i
 | Option      | Example       | Description                                                                               |
 |:------------|:--------------|:------------------------------------------------------------------------------------------|
 | `images`    | `rgb,depth`   | Images that are initially on. By default all of them                                      |
-| `fps`       | `5`           | Rate of the images, at most the one of the device. By default 10                          |
-| `width`     | `320`         | Maximum width of the images, keeping the aspect ratio. By default 640, 0 for the native one |
+| `fps`       | `5`           | Overrides the configured initial Rate, still limited by the device's `fps`                |
+| `width`     | `320`         | Overrides the configured initial maximum width, keeping the aspect ratio; 0 means native |
 | `depth_min` | `300`         | Nearest distance of the colors of the depth, in millimetres                               |
 | `depth_max` | `3000`        | Farthest distance of the colors of the depth, in millimetres                              |
 

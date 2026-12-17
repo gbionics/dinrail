@@ -15,6 +15,7 @@ const elements = {
   message: document.getElementById("message"),
   fps: document.getElementById("fps"),
   width: document.getElementById("width"),
+  zoom: document.getElementById("zoom"),
 };
 
 const cameras = new Map(); // image name -> camera card
@@ -24,6 +25,7 @@ let maxFps = 30;
 let lastRequestKey = null;
 let requestBusy = false;
 let requestPending = false;
+let controlsInitialized = false;
 
 function setStatus(text, kind) {
   elements.status.textContent = text;
@@ -40,18 +42,33 @@ const urlImages = urlParams.has("images")
   ? new Set(urlParams.get("images").split(",").filter(Boolean))
   : null;
 
-function selectValue(select, value) {
-  if (value === null) return;
-  if (![...select.options].some((option) => option.value === value)) {
+function initializeControl(select, values, defaultValue, urlKey, isValid, label) {
+  const override = urlParams.get(urlKey);
+  const numericOverride = override?.trim() ? Number(override) : NaN;
+  const selected = isValid(numericOverride) ? numericOverride : defaultValue;
+  select.replaceChildren();
+  for (const value of new Set([...values, selected])) {
     const option = document.createElement("option");
-    option.value = value;
-    option.textContent = select === elements.fps ? value + " fps" : value + " px";
+    option.value = String(value);
+    option.textContent = label(value);
     select.add(option);
   }
-  select.value = value;
+  select.value = String(selected);
+  select.disabled = false;
 }
-selectValue(elements.fps, urlParams.get("fps"));
-selectValue(elements.width, urlParams.get("width"));
+
+function initializeControls(data) {
+  initializeControl(
+    elements.fps, data.fps_options, data.default_fps, "fps",
+    (value) => Number.isFinite(value) && value > 0,
+    (value) => value + " fps"
+  );
+  initializeControl(
+    elements.width, data.width_options, data.default_width, "width",
+    (value) => Number.isInteger(value) && value >= 0 && value <= 2147483647,
+    (value) => value === 0 ? "Native" : value + " px"
+  );
+}
 
 function urlNumber(name, fallback) {
   const value = Number(urlParams.get(name));
@@ -102,6 +119,7 @@ function createCamera(name) {
     rate,
     track: null,
     description: null,
+    playback: null,
   };
   checkbox.addEventListener("change", () => {
     if (!checkbox.checked) showPlaceholder(camera, "Off");
@@ -114,6 +132,7 @@ function createCamera(name) {
 
 function showPlaceholder(camera, text) {
   camera.track = null;
+  camera.playback = null;
   camera.rate.textContent = "";
   camera.placeholder.textContent = text;
   camera.view.replaceChildren(camera.placeholder);
@@ -150,8 +169,13 @@ function updateCamera(camera, description) {
 async function poll() {
   try {
     const response = await fetch("/api/images", { cache: "no-store" });
+    if (!response.ok) throw new Error("HTTP " + response.status);
     const data = await response.json();
     maxFps = data.max_fps || maxFps;
+    if (!controlsInitialized) {
+      initializeControls(data);
+      controlsInitialized = true;
+    }
     for (const image of data.images) {
       updateCamera(cameras.get(image.name) || createCamera(image.name), image);
     }
@@ -165,6 +189,8 @@ async function poll() {
     syncStream();
   } catch (error) {
     setMessage("Cannot reach the viewer: " + error.message);
+  } finally {
+    setTimeout(poll, POLL_PERIOD_MS);
   }
 }
 
@@ -256,35 +282,53 @@ function subscribeToMyTracks() {
   }
 }
 
-function showRate(camera, video) {
-  let frames = 0;
-  let last = performance.now();
-  const tick = (now) => {
-    if (camera.track === null || camera.view.firstChild !== video) return;
-    frames += 1;
-    if (now - last >= 1000) {
-      camera.rate.textContent =
-        video.videoWidth + "x" + video.videoHeight + " @ " + ((frames * 1000) / (now - last)).toFixed(0) + " fps";
-      frames = 0;
-      last = now;
+function displayedFrames(video) {
+  const quality = video.getVideoPlaybackQuality();
+  return quality.totalVideoFrames - quality.droppedVideoFrames;
+}
+
+function updateRates() {
+  const now = performance.now();
+  for (const camera of cameras.values()) {
+    const playback = camera.playback;
+    if (!playback) continue;
+    const video = playback.video;
+    const frames = displayedFrames(video);
+    const received = (Math.max(0, frames - playback.frames) * 1000) / (now - playback.time);
+    playback.frames = frames;
+    playback.time = now;
+    if (!video.videoWidth || !video.videoHeight) {
+      camera.rate.textContent = "";
+      continue;
     }
-    video.requestVideoFrameCallback(tick);
-  };
-  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(tick);
+    // The device re-sends an image whose stamp does not change, so the frames that arrive
+    // are not the rate at which the images are updated: that one is measured by the device.
+    const updates = camera.description?.update_rate;
+    camera.rate.textContent =
+      video.videoWidth +
+      "x" +
+      video.videoHeight +
+      " @ " +
+      (typeof updates === "number" ? updates.toFixed(1) : "-") +
+      " fps (" +
+      received.toFixed(1) +
+      " frames/s received)";
+  }
 }
 
 function onTrackSubscribed(track, publication, participant) {
   if (participant.identity !== session.server_identity || track.kind !== "video") return;
   const name = imageNameOf(publication);
   const camera = name === null ? undefined : cameras.get(name);
-  if (!camera) return;
+  if (!camera || !camera.checkbox.checked) return;
   const video = track.attach();
   video.autoplay = true;
   video.muted = true;
   video.playsInline = true;
   camera.track = track;
+  camera.playback = { video, time: performance.now(), frames: displayedFrames(video) };
+  camera.rate.textContent = "";
   camera.view.replaceChildren(video);
-  showRate(camera, video);
 }
 
 function onTrackUnsubscribed(track, publication) {
@@ -346,7 +390,10 @@ if (typeof LivekitClient === "undefined") {
 } else {
   elements.fps.addEventListener("change", syncStream);
   elements.width.addEventListener("change", syncStream);
+  elements.zoom.addEventListener("change", () => {
+    elements.cameras.style.setProperty("--zoom", elements.zoom.value);
+  });
   poll();
-  setInterval(poll, POLL_PERIOD_MS);
+  setInterval(updateRates, POLL_PERIOD_MS);
   connect();
 }

@@ -110,6 +110,13 @@ public:
         m_server.run();
     }
 
+    // Let the time pass without a new image from the camera
+    void idle(std::chrono::milliseconds elapsed)
+    {
+        m_now += elapsed;
+        m_server.run();
+    }
+
     int sequence() const
     {
         return m_sequence;
@@ -1378,9 +1385,44 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::SourceDescription", "[yarp::de
     CHECK(description.images[0].state == dinrail::ImageState::VALID);
     CHECK(description.images[1].name == "depth");
     CHECK(description.images[1].format == dinrail::ImageFormat::DEPTH16);
+    // Nothing is sampled without clients, so there is no rate to report
+    CHECK_FALSE(description.images[0].updateRate.has_value());
 
     setup.server().detach();
     CHECK_FALSE(setup.server().describeSource().attached);
+}
+
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::UpdateRate", "[yarp::dev]")
+{
+    Setup setup;
+    auto client = setup.openClient("client_a", "(fps 10) (images (rgb (width 32) (height 24)))");
+    REQUIRE(client);
+    const auto rate = [&] { return setup.server().describeSource().images[0].updateRate; };
+
+    CHECK_FALSE(rate().has_value());
+
+    // The camera produces 10 images per second
+    for (int i = 0; i < 20; ++i)
+    {
+        setup.step(100ms);
+    }
+    REQUIRE(rate().has_value());
+    CHECK(*rate() == Catch::Approx(10.0).margin(0.6));
+
+    // The device is still asked for the images at the same rate, but they do not change
+    for (int i = 0; i < 30; ++i)
+    {
+        setup.idle(100ms);
+    }
+    REQUIRE(rate().has_value());
+    CHECK(*rate() == 0.0);
+
+    for (int i = 0; i < 20; ++i)
+    {
+        setup.step(100ms);
+    }
+    REQUIRE(rate().has_value());
+    CHECK(*rate() == Catch::Approx(10.0).margin(0.6));
 }
 
 TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::MultipleClients", "[yarp::dev]")

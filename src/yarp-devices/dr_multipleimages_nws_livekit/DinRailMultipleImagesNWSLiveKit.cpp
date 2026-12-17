@@ -386,6 +386,7 @@ void DinRailMultipleImagesNWSLiveKit::run()
     }
 
     const auto now = m_clock();
+    sampleUpdates(now);
     for (auto& [identity, client] : m_clients)
     {
         if (client.ready)
@@ -666,6 +667,64 @@ void DinRailMultipleImagesNWSLiveKit::waitForPendingJobs()
     m_jobsCondition.wait(lock, [this] { return m_jobs.empty() && !m_jobRunning; });
 }
 
+namespace
+{
+constexpr std::chrono::seconds kUpdateRateWindow{2};
+constexpr std::chrono::milliseconds kUpdateRateMinimumSpan{500};
+} // namespace
+
+std::chrono::steady_clock::duration DinRailMultipleImagesNWSLiveKit::updateSamplingTimeout() const
+{
+    return std::max<
+        std::chrono::steady_clock::duration>(std::chrono::round<std::chrono::steady_clock::duration>(
+                                                 std::chrono::duration<double>(3.0 * m_period)),
+                                             std::chrono::seconds(1));
+}
+
+void DinRailMultipleImagesNWSLiveKit::sampleUpdates(std::chrono::steady_clock::time_point now)
+{
+    // Without recent samples the previous changes say nothing about the current ones
+    if (!m_lastUpdateSample || now - *m_lastUpdateSample > updateSamplingTimeout())
+    {
+        m_updateTrackers.clear();
+        m_updateStart = now;
+    }
+    m_lastUpdateSample = now;
+
+    for (auto it = m_updateTrackers.begin(); it != m_updateTrackers.end();)
+    {
+        const auto sample = m_data.images.find(it->first);
+        if (sample == m_data.images.end()
+            || sample->second.status.state() == dinrail::ImageState::MISSING)
+        {
+            it = m_updateTrackers.erase(it);
+        } else
+        {
+            ++it;
+        }
+    }
+    for (const auto& [name, sample] : m_data.images)
+    {
+        if (sample.status.state() == dinrail::ImageState::MISSING)
+        {
+            continue;
+        }
+        const dinrail::Stamp stamp = sample.status ? m_data.stamp : sample.stamp;
+        UpdateTracker& tracker = m_updateTrackers[name];
+        if (tracker.last
+            && (tracker.last->time != stamp.time
+                || tracker.last->sequenceNumber != stamp.sequenceNumber))
+        {
+            tracker.changes.push_back(now);
+        }
+        tracker.last = stamp;
+        while (!tracker.changes.empty() && now - tracker.changes.front() > kUpdateRateWindow)
+        {
+            tracker.changes.pop_front();
+        }
+    }
+}
+
 DinRailMultipleImagesNWSLiveKit::SourceDescription DinRailMultipleImagesNWSLiveKit::describeSource()
 {
     SourceDescription description;
@@ -683,6 +742,12 @@ DinRailMultipleImagesNWSLiveKit::SourceDescription DinRailMultipleImagesNWSLiveK
     description.attached = true;
     description.maxFps = 1.0 / m_period;
     description.stamp = m_data.stamp;
+    const auto now = m_clock();
+    const bool sampling = m_lastUpdateSample && m_updateStart
+                          && now - *m_lastUpdateSample <= updateSamplingTimeout();
+    const auto span = sampling ? std::min<std::chrono::steady_clock::duration>(now - *m_updateStart,
+                                                                               kUpdateRateWindow)
+                               : std::chrono::steady_clock::duration::zero();
     for (const std::string& name : names)
     {
         const auto sample = m_data.images.find(name);
@@ -698,6 +763,16 @@ DinRailMultipleImagesNWSLiveKit::SourceDescription DinRailMultipleImagesNWSLiveK
                 image.width = sample->second.image.cols;
                 image.height = sample->second.image.rows;
             }
+        }
+        if (const auto tracker = m_updateTrackers.find(name);
+            span >= kUpdateRateMinimumSpan && tracker != m_updateTrackers.end())
+        {
+            const auto changes
+                = std::count_if(tracker->second.changes.begin(),
+                                tracker->second.changes.end(),
+                                [&](auto time) { return now - time <= kUpdateRateWindow; });
+            image.updateRate
+                = static_cast<double>(changes) / std::chrono::duration<double>(span).count();
         }
         description.images.push_back(std::move(image));
     }

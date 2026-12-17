@@ -9,21 +9,100 @@
 #include <httplib.h>
 #include <nlohmann/json.hpp>
 
+#include <yarp/os/Bottle.h>
 #include <yarp/os/LogComponent.h>
 #include <yarp/os/LogStream.h>
 #include <yarp/os/Property.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <optional>
 #include <regex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace
 {
 YARP_LOG_COMPONENT(MULTIPLEIMAGES_WEB, "dinrail.devices.dr_multipleimages_web_viewer")
 
 using nlohmann::json;
+
+struct ControlOptions
+{
+    std::vector<double> values;
+    double selected;
+};
+
+std::optional<ControlOptions> readControlOptions(const yarp::os::Searchable& config,
+                                                 const char* optionsKey,
+                                                 const char* defaultKey,
+                                                 ControlOptions options,
+                                                 bool width)
+{
+    const auto readValue = [width](const yarp::os::Value& value) -> std::optional<double> {
+        if (!(value.isInt32() || value.isInt64() || value.isFloat64()))
+        {
+            return std::nullopt;
+        }
+        const double number = value.asFloat64();
+        if (!std::isfinite(number)
+            || (width ? number < 0 || std::trunc(number) != number
+                            || number > std::numeric_limits<int>::max()
+                      : number <= 0))
+        {
+            return std::nullopt;
+        }
+        return number;
+    };
+    const auto contains = [&options](double value) {
+        return std::find(options.values.begin(), options.values.end(), value)
+               != options.values.end();
+    };
+
+    if (config.check(optionsKey))
+    {
+        const auto* list = config.find(optionsKey).asList();
+        if (list == nullptr || list->size() == 0)
+        {
+            yCError(MULTIPLEIMAGES_WEB) << optionsKey << "must be a non-empty list";
+            return std::nullopt;
+        }
+        options.values.clear();
+        for (size_t i = 0; i < list->size(); ++i)
+        {
+            const auto value = readValue(list->get(i));
+            if (!value || contains(*value))
+            {
+                yCError(MULTIPLEIMAGES_WEB) << "Invalid or duplicate value in" << optionsKey << ":"
+                                            << list->get(i).toString();
+                return std::nullopt;
+            }
+            options.values.push_back(*value);
+        }
+    }
+    if (config.check(defaultKey))
+    {
+        const auto value = readValue(config.find(defaultKey));
+        if (!value)
+        {
+            yCError(MULTIPLEIMAGES_WEB)
+                << "Invalid" << defaultKey << ":" << config.find(defaultKey).toString();
+            return std::nullopt;
+        }
+        options.selected = *value;
+        if (!contains(*value))
+        {
+            options.values.push_back(*value);
+        }
+    } else if (!contains(options.selected))
+    {
+        options.selected = options.values.front();
+    }
+    return options;
+}
 
 std::string readString(yarp::os::Searchable& config,
                        const char* parameter,
@@ -126,6 +205,8 @@ struct DinRailMultipleImagesWebViewer::Impl
     std::chrono::seconds tokenValidity{600};
     double depthMin{200.0};
     double depthMax{5000.0};
+    ControlOptions fpsControl{};
+    ControlOptions widthControl{};
 
     // URL of the LiveKit server for the browser that made the request
     std::string urlForBrowser(const httplib::Request& request) const
@@ -220,15 +301,21 @@ struct DinRailMultipleImagesWebViewer::Impl
             json images = json::array();
             for (const auto& image : source.images)
             {
-                images.push_back({{"name", image.name},
-                                  {"format", formatName(image.format)},
-                                  {"width", image.width},
-                                  {"height", image.height},
-                                  {"state", stateName(image.state)},
-                                  {"stamp_ns", image.stamp.time.count()}});
+                images.push_back(
+                    {{"name", image.name},
+                     {"format", formatName(image.format)},
+                     {"width", image.width},
+                     {"height", image.height},
+                     {"state", stateName(image.state)},
+                     {"stamp_ns", image.stamp.time.count()},
+                     {"update_rate", image.updateRate ? json(*image.updateRate) : json(nullptr)}});
             }
             const json body{{"attached", source.attached},
                             {"max_fps", source.maxFps},
+                            {"fps_options", fpsControl.values},
+                            {"default_fps", fpsControl.selected},
+                            {"width_options", widthControl.values},
+                            {"default_width", widthControl.selected},
                             {"stamp_ns", source.stamp.time.count()},
                             {"images", images}};
             response.set_content(body.dump(), "application/json");
@@ -310,6 +397,20 @@ bool DinRailMultipleImagesWebViewer::open(yarp::os::Searchable& config)
         return false;
     }
     impl.tokenValidity = std::chrono::seconds(static_cast<std::int64_t>(tokenValidity));
+
+    const auto fpsControl
+        = readControlOptions(config, "fps_options", "default_fps", {{1, 5, 10, 15, 30}, 10}, false);
+    const auto widthControl = readControlOptions(config,
+                                                 "width_options",
+                                                 "default_width",
+                                                 {{0, 1280, 640, 320}, 640},
+                                                 true);
+    if (!fpsControl || !widthControl)
+    {
+        return false;
+    }
+    impl.fpsControl = *fpsControl;
+    impl.widthControl = *widthControl;
 
     // The part that streams the images joins the room with its own token
     const std::string streamerToken = dinrail::livekit_token::createToken(impl.apiKey,

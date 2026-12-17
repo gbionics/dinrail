@@ -147,6 +147,10 @@ public:
         int height{0};
         dinrail::ImageState state{dinrail::ImageState::MISSING};
         dinrail::Stamp stamp;
+        // How many times per second the stamp of the image really changes, measured while the
+        // device samples the source (that is, while it has clients). Not set if it is not being
+        // sampled or if there is not enough data yet. It cannot exceed the rate of the device.
+        std::optional<double> updateRate;
     };
 
     /**
@@ -169,6 +173,16 @@ public:
     SourceDescription describeSource();
 
 private:
+    // Observed changes of the stamp of an image
+    struct UpdateTracker
+    {
+        std::optional<dinrail::Stamp> last;
+        std::deque<std::chrono::steady_clock::time_point> changes;
+    };
+
+    void sampleUpdates(std::chrono::steady_clock::time_point now);
+    std::chrono::steady_clock::duration updateSamplingTimeout() const;
+
     // The depth data track of a client image, and the chunks that are waiting to be sent
     struct DepthChannel;
     // Thread that sends the chunks of the depth images at the time that is due
@@ -243,6 +257,9 @@ private:
     std::mutex m_mutex;
     dinrail::IMultipleImages* m_sensor{nullptr};
     dinrail::MultipleImagesData m_data;
+    std::map<std::string, UpdateTracker> m_updateTrackers;
+    std::optional<std::chrono::steady_clock::time_point> m_updateStart;
+    std::optional<std::chrono::steady_clock::time_point> m_lastUpdateSample;
 
     dinrail::livekit_transport::RoomFactory m_roomFactory;
     std::function<std::chrono::steady_clock::time_point()> m_clock;

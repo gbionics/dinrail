@@ -14,21 +14,19 @@
       <div class="controls">
         <label
           >Rate
-          <select id="fps">
-            <option value="1">1 fps</option>
-            <option value="5">5 fps</option>
-            <option value="10" selected>10 fps</option>
-            <option value="15">15 fps</option>
-            <option value="30">30 fps</option>
-          </select>
+          <select id="fps" disabled></select>
         </label>
         <label
           >Size
-          <select id="width">
-            <option value="0">Native</option>
-            <option value="1280">1280 px</option>
-            <option value="640" selected>640 px</option>
-            <option value="320">320 px</option>
+          <select id="width" disabled></select>
+        </label>
+        <label
+          >Zoom
+          <select id="zoom">
+            <option value="1" selected>100%</option>
+            <option value="0.75">75%</option>
+            <option value="0.5">50%</option>
+            <option value="0.25">25%</option>
           </select>
         </label>
         <span id="status" class="status">Connecting...</span>

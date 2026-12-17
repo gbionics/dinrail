@@ -46,6 +46,10 @@
  * | api_secret           | string | -       | `LIVEKIT_API_SECRET`                       | Yes (*)  | API secret of the LiveKit server, to sign the tokens. It is never sent to the browsers                     |
  * | token_validity       | double | s       | 600                                        | No       | Time in which the token of a browser can be used to join the room                                          |
  * | fps                  | double | Hz      | 30                                         | No       | Maximum rate of the images, it limits the rate of the browsers                                             |
+ * | fps_options          | list of doubles | Hz | `(1 5 10 15 30)`                        | No       | Positive values offered by the Rate control                                                               |
+ * | default_fps          | double | Hz      | 10                                         | No       | Initial Rate selection, still limited by `fps`                                                            |
+ * | width_options        | list of ints | px | `(0 1280 640 320)`                        | No       | Maximum widths offered by the Size control; `0` means native resolution                                   |
+ * | default_width        | int    | px      | 640                                        | No       | Initial Size selection; `0` means native resolution                                                       |
  * | max_clients          | int    | -       | 8                                          | No       | Maximum number of browsers at the same time                                                                |
  * | max_total_pixel_rate | double | pixel/s | 0 (no limit)                               | No       | Maximum sum, over all the browsers and images, of `width * height * fps`                                   |
  * | depth_min            | double | mm      | 200                                        | No       | Nearest distance of the colors used for the depth images                                                   |

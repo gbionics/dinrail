@@ -263,6 +263,8 @@ TEST_CASE("dev::DinRailMultipleImagesWebViewerTest::WebApplication", "[yarp::dev
         const json body = json::parse(response->body);
         CHECK(body.at("attached") == true);
         CHECK(body.at("max_fps").get<double>() == Catch::Approx(30.0));
+        CHECK(body.at("default_fps") == 10);
+        CHECK(body.at("default_width") == 640);
         CHECK(body.at("stamp_ns") == 2'000'000'000);
         REQUIRE(body.at("images").size() == 2);
         const json& rgb = body.at("images").at(0);
@@ -272,6 +274,7 @@ TEST_CASE("dev::DinRailMultipleImagesWebViewerTest::WebApplication", "[yarp::dev
         CHECK(rgb.at("height") == kHeight);
         CHECK(rgb.at("state") == "valid");
         CHECK(rgb.at("stamp_ns") == 2'000'000'000);
+        CHECK(rgb.at("update_rate").is_null());
         const json& depth = body.at("images").at(1);
         CHECK(depth.at("name") == "depth");
         CHECK(depth.at("state") == "missing");
@@ -281,6 +284,20 @@ TEST_CASE("dev::DinRailMultipleImagesWebViewerTest::WebApplication", "[yarp::dev
         CHECK(detached.at("attached") == false);
         CHECK(detached.at("images").empty());
     }
+}
+
+TEST_CASE("dev::DinRailMultipleImagesWebViewerTest::Controls", "[yarp::dev]")
+{
+    Setup setup("(fps 20) (fps_options (2.5 12.5)) (default_fps 7.5) (width_options (0 480))");
+    const auto response = setup.client().Get("/api/images");
+    REQUIRE(response);
+    REQUIRE(response->status == 200);
+    const json body = json::parse(response->body);
+    CHECK(body.at("max_fps") == 20);
+    CHECK(body.at("fps_options") == json::array({2.5, 12.5, 7.5}));
+    CHECK(body.at("default_fps") == 7.5);
+    CHECK(body.at("width_options") == json::array({0, 480}));
+    CHECK(body.at("default_width") == 0);
 }
 
 TEST_CASE("dev::DinRailMultipleImagesWebViewerTest::Session", "[yarp::dev]")
@@ -485,4 +502,9 @@ TEST_CASE("dev::DinRailMultipleImagesWebViewerTest::Parameters", "[yarp::dev]")
     CHECK_FALSE(opens("(depth_min -1)"));
     CHECK_FALSE(opens("(bind_address \"\")"));
     CHECK_FALSE(opens("(fps 0)"));
+    CHECK_FALSE(opens("(fps_options ())"));
+    CHECK_FALSE(opens("(fps_options (5 5))"));
+    CHECK_FALSE(opens("(default_fps 0)"));
+    CHECK_FALSE(opens("(width_options (320 480.5))"));
+    CHECK_FALSE(opens("(default_width native)"));
 }
