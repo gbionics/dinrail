@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE robot PUBLIC "-//YARP//DTD yarprobotinterface 3.1//EN" "http://www.yarp.it/DTD/yarprobotinterfaceV3.1.dtd">
+<!--
+  A fake camera with a test pattern, shown in a web browser. Requires dinrail built with
+  DINRAIL_USES_LIVEKIT and a LiveKit server, for example `livekit-server --dev`, then open
+  http://localhost:8080 in a browser.
+
+  To show the images of a real camera, or of a remote robot (dr_multipleimages_nwc_livekit),
+  replace the camera device and attach the viewer to it.
+-->
+<robot name="dinrail-runner-web-viewer"
+    build="0"
+    portprefix="/web-viewer"
+    prefix="web-viewer"
+    xmlns:xi="http://www.w3.org/2001/XInclude">
+<devices>
+    <device name="camera" type="dr_camera_fake">
+        <param name="width">640</param>
+        <param name="height">480</param>
+        <param name="test_pattern">true</param>
+    </device>
+
+    <device name="web_viewer" type="dr_multipleimages_web_viewer">
+        <param name="port">8080</param>
+        <!-- Use 0.0.0.0 to open the page from another computer, there is no authentication -->
+        <param name="bind_address">127.0.0.1</param>
+        <!-- Maximum rate of the images, and the highest that a browser can request -->
+        <param name="fps">30</param>
+
+        <action phase="startup" level="5" type="attach">
+            <param name="device">camera</param>
+        </action>
+
+        <action phase="shutdown" level="5" type="detach" />
+    </device>
+</devices>
+</robot>

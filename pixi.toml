@@ -123,6 +123,8 @@ spdlog = "*"
 # Optional deps
 libyarp = "*"
 libopencv = "*"
+nlohmann_json = "*"
+cpp-httplib = "*"
 
 # Python bindings deps
 pybind11 = "*"

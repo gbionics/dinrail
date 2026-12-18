@@ -28,6 +28,12 @@ endif()
 # Optional OpenCV support. OpenCV is confined to dinrail-camera and its consumers.
 option(DINRAIL_USES_OPENCV "Build the interfaces that depend on OpenCV (dinrail-camera)" OFF)
 
+# Optional LiveKit (WebRTC) support, used by the devices that stream images over the network
+option(DINRAIL_USES_LIVEKIT "Build the devices that stream dinrail::IMultipleImages through LiveKit" OFF)
+if(DINRAIL_USES_LIVEKIT AND NOT (DINRAIL_USES_YARP AND DINRAIL_USES_OPENCV))
+  message(FATAL_ERROR "The DINRAIL_USES_LIVEKIT cmake option requires DINRAIL_USES_YARP and DINRAIL_USES_OPENCV to be set to ON.")
+endif()
+
 # Optional Python bindings
 option(DINRAIL_COMPILE_PYTHON_BINDINGS "Flag that enables building the Python bindings" OFF)
 
