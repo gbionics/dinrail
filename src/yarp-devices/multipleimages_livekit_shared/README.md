@@ -99,6 +99,7 @@ For example, in a `yarprobotinterface` xml file:
 * The server sends all the images of a client together, from the same acquisition, when at least
   `1/fps` has passed since the last time for that client. It does not read the images while there are
   no clients.
+* The server reads the images at fixed times, with a precise timer.
 * Nothing is published for a client until its request was accepted and the tracks are ready, so
   `getImages()` of the client reports the images as `ImageState::MISSING` until then. After a
   disconnection of the client or the server, the client sends its request again.

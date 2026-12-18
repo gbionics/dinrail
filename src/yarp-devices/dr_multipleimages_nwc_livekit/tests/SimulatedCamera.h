@@ -43,7 +43,7 @@ public:
 class SimulatedCamera
 {
 public:
-    SimulatedCamera(int width, int height)
+    SimulatedCamera(int width, int height, bool testPattern = false)
         : m_width(width)
         , m_height(height)
     {
@@ -59,6 +59,7 @@ public:
         yarp::os::Property config;
         config.fromString("(images (rgb (format bgr8)) (depth (format depth16)))");
         config.put("device", "test_dr_camera_fake");
+        config.put("test_pattern", yarp::os::Value::makeValue(testPattern ? "true" : "false"));
         config.put("width", width);
         config.put("height", height);
         REQUIRE(m_driver.open(config));

@@ -57,9 +57,9 @@ std::optional<dinrail::ImageFormat> formatOf(const cv::Mat& image)
 } // namespace
 
 DinRailMultipleImagesNWSLiveKit::DinRailMultipleImagesNWSLiveKit()
-    : yarp::os::PeriodicThread(0.033)
-    , m_roomFactory(&createSdkRoom)
+    : m_roomFactory(&createSdkRoom)
     , m_clock(&std::chrono::steady_clock::now)
+    , m_cycle([this] { run(); })
 {
 }
 
@@ -349,10 +349,23 @@ bool DinRailMultipleImagesNWSLiveKit::attach(yarp::dev::PolyDriver* poly)
         m_sensor = sensor;
     }
 
-    setPeriod(m_period);
     return start();
 }
 
+bool DinRailMultipleImagesNWSLiveKit::start()
+{
+    return m_cycle.start(std::chrono::duration<double>(m_period));
+}
+
+void DinRailMultipleImagesNWSLiveKit::stop()
+{
+    m_cycle.stop();
+}
+
+bool DinRailMultipleImagesNWSLiveKit::isRunning() const
+{
+    return m_cycle.isRunning();
+}
 bool DinRailMultipleImagesNWSLiveKit::detach()
 {
     if (isRunning())
@@ -470,18 +483,33 @@ void DinRailMultipleImagesNWSLiveKit::publishToClient(Client& client,
             if (image.colormap)
             {
                 renderDepth(image.resized, image.rangeMin, image.rangeMax, image.gray, image.color);
-                cv::cvtColor(image.color, image.rgba, cv::COLOR_BGR2RGBA);
+            }
+            const cv::Mat& color = image.colormap ? image.color : image.resized;
+            const bool opaque = image.colormap || image.format == dinrail::ImageFormat::BGR8;
+            if (color.cols % 2 == 0 && color.rows % 2 == 0)
+            {
+                // I420 is what the encoder uses: it is much cheaper to convert it here than to let
+                // the SDK convert RGBA frames
+                cv::cvtColor(color,
+                             image.yuv,
+                             opaque ? cv::COLOR_BGR2YUV_I420 : cv::COLOR_BGRA2YUV_I420);
+                const std::uint8_t* y = image.yuv.data;
+                const std::uint8_t* u = y + color.total();
+                const std::uint8_t* v = u + color.total() / 4;
+                image.video->pushI420(y,
+                                      u,
+                                      v,
+                                      color.cols,
+                                      color.rows,
+                                      {stamp.sequenceNumber, stampTimeUs(stamp)});
             } else
             {
-                cv::cvtColor(image.resized,
-                             image.rgba,
-                             image.format == dinrail::ImageFormat::BGR8 ? cv::COLOR_BGR2RGBA
-                                                                        : cv::COLOR_BGRA2RGBA);
+                cv::cvtColor(color, image.rgba, opaque ? cv::COLOR_BGR2RGBA : cv::COLOR_BGRA2RGBA);
+                image.video->pushFrame(image.rgba.data,
+                                       image.rgba.cols,
+                                       image.rgba.rows,
+                                       {stamp.sequenceNumber, stampTimeUs(stamp)});
             }
-            image.video->pushFrame(image.rgba.data,
-                                   image.rgba.cols,
-                                   image.rgba.rows,
-                                   {stamp.sequenceNumber, stampTimeUs(stamp)});
         }
     }
 }

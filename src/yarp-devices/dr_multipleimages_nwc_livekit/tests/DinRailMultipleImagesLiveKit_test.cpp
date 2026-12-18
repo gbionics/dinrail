@@ -496,6 +496,100 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::LossyDepthReport", "[.livekit_
     server.close();
 }
 
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::RgbRate", "[.livekit_rgb_rate]")
+{
+    const auto number = [](const char* name, int fallback) {
+        const char* value = std::getenv(name);
+        return value != nullptr ? std::atoi(value) : fallback;
+    };
+    const int width = number("RATE_WIDTH", 1280);
+    const int height = number("RATE_HEIGHT", 720);
+    const int fps = number("RATE_FPS", 100);
+    const int seconds = number("RATE_SECONDS", 8);
+    const char* roleEnv = std::getenv("RATE_ROLE");
+    const std::string role = roleEnv != nullptr ? roleEnv : "both";
+    const char* codecEnv = std::getenv("RATE_CODEC");
+    const bool pattern = number("RATE_PATTERN", 1) != 0;
+
+    yarp::os::Network network;
+    SimulatedCamera camera(width, height, pattern);
+    std::atomic<bool> running{true};
+    std::thread producer([&] {
+        for (int sequence = 1; running && !pattern; ++sequence)
+        {
+            camera.acquire(std::chrono::steady_clock::now().time_since_epoch(), sequence);
+            std::this_thread::sleep_for(2ms);
+        }
+    });
+    struct Joiner
+    {
+        std::atomic<bool>& running;
+        std::thread& thread;
+        ~Joiner()
+        {
+            running = false;
+            thread.join();
+        }
+    } joiner{running, producer};
+
+    DinRailMultipleImagesNWSLiveKit server;
+    if (role != "client")
+    {
+        {
+        }
+        yarp::os::Property serverConfig;
+        serverConfig.put("url", "ws://127.0.0.1:7880");
+        serverConfig.put("fps", static_cast<double>(fps));
+        serverConfig.put("max_total_pixel_rate", 1000000000);
+        if (codecEnv != nullptr)
+        {
+            serverConfig.put("video_codec", codecEnv);
+        }
+        REQUIRE(server.open(serverConfig));
+        REQUIRE(server.attach(&camera.driver()));
+    }
+    if (role == "server")
+    {
+        std::this_thread::sleep_for(std::chrono::seconds(seconds + 12));
+        server.close();
+        return;
+    }
+
+    DinRailMultipleImagesNWCLiveKit client;
+    yarp::os::Property clientConfig;
+    clientConfig.fromString("(fps " + std::to_string(fps) + ") (images (rgb))");
+    clientConfig.put("url", "ws://127.0.0.1:7880");
+    clientConfig.put("server_identity", "robot");
+    REQUIRE(client.open(clientConfig));
+
+    std::set<std::int64_t> stamps;
+    dinrail::MultipleImagesData data;
+    const auto start = std::chrono::steady_clock::now();
+    const auto warmup = start + 3s;
+    int steady = 0;
+    while (std::chrono::steady_clock::now() < start + std::chrono::seconds(seconds + 3))
+    {
+        std::this_thread::sleep_for(500us);
+        if (!client.getImages(data).ok() || !data.images.count("rgb")
+            || data.images.at("rgb").status.state() != dinrail::ImageState::VALID)
+        {
+            continue;
+        }
+        const auto time = data.images.at("rgb").stamp.time.count();
+        if (stamps.insert(time).second && std::chrono::steady_clock::now() >= warmup)
+        {
+            ++steady;
+        }
+    }
+    std::printf("%dx%d requested %d Hz: received %.1f fps\n",
+                width,
+                height,
+                fps,
+                static_cast<double>(steady) / seconds);
+    client.close();
+    server.close();
+}
+
 TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::ImageStreamTransform", "[yarp::dev]")
 {
     SECTION("Native size")
@@ -838,7 +932,12 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Streaming", "[yarp::dev]")
         CHECK(rgb.stamp.time == setup.cameraTime());
         REQUIRE(dinrail::hasImageFormat(rgb.image, dinrail::ImageFormat::BGR8));
         CHECK(rgb.image.size() == cv::Size(32, 24));
-        CHECK(rgb.image.at<cv::Vec3b>(5, 7) == cv::Vec3b(10 + setup.sequence(), 20, 30));
+        // The video is converted to and from I420, so the colors are not exact
+        const cv::Vec3b expectedColor(10 + setup.sequence(), 20, 30);
+        for (int channel = 0; channel < 3; ++channel)
+        {
+            CHECK(std::abs(rgb.image.at<cv::Vec3b>(5, 7)[channel] - expectedColor[channel]) <= 3);
+        }
 
         const dinrail::ImageSample& depth = data.images.at("depth");
         REQUIRE(dinrail::hasImageFormat(depth.image, dinrail::ImageFormat::DEPTH16));
@@ -1008,11 +1107,13 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::BrowserLikeClient", "[yarp::de
         std::lock_guard<std::mutex> lock(framesMutex);
         REQUIRE(depthFrames == 1);
         REQUIRE(depthColors.size() == cv::Size(kWidth, kHeight));
-        // The pixels without measurement are black
-        CHECK(depthColors.at<cv::Vec4b>(3, 0) == cv::Vec4b(0, 0, 0, 255));
+        // The pixels without measurement are black, apart from the chroma that is shared with the
+        // neighbours in the video
+        const cv::Vec4b black = depthColors.at<cv::Vec4b>(3, 0);
+        CHECK(std::max({black[0], black[1], black[2]}) < 40);
         // Near values are warm, far values are cold
-        const cv::Vec4b near = depthColors.at<cv::Vec4b>(0, 1);
-        const cv::Vec4b far = depthColors.at<cv::Vec4b>(40, 1);
+        const cv::Vec4b near = depthColors.at<cv::Vec4b>(0, 2);
+        const cv::Vec4b far = depthColors.at<cv::Vec4b>(40, 2);
         CHECK(near[0] > near[2]);
         CHECK(far[2] > far[0]);
     }
@@ -1030,9 +1131,12 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::BrowserLikeClient", "[yarp::de
         std::lock_guard<std::mutex> lock(framesMutex);
         REQUIRE(depthFrames == 1);
         // Everything beyond the end of the range has the same color
-        const cv::Vec4b farA = depthColors.at<cv::Vec4b>(40, 1);
+        const cv::Vec4b farA = depthColors.at<cv::Vec4b>(40, 2);
         const cv::Vec4b farB = depthColors.at<cv::Vec4b>(30, 6);
-        CHECK(farA == farB);
+        for (int channel = 0; channel < 3; ++channel)
+        {
+            CHECK(std::abs(farA[channel] - farB[channel]) <= 4);
+        }
         CHECK(farA != cv::Vec4b(0, 0, 0, 255));
     }
 

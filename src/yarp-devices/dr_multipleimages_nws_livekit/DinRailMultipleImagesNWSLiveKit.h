@@ -8,12 +8,12 @@
 #include "ImageStreamTransform.h"
 #include "LiveKitTransport.h"
 #include "MultipleImagesLiveKitProtocol.h"
+#include "PrecisePeriodicThread.h"
 
 #include <dinrail/IMultipleImages.h>
 
 #include <yarp/dev/DeviceDriver.h>
 #include <yarp/dev/WrapperSingle.h>
-#include <yarp/os/PeriodicThread.h>
 
 #include <opencv2/core/mat.hpp>
 
@@ -87,7 +87,6 @@
  */
 // clang-format on
 class DinRailMultipleImagesNWSLiveKit : public yarp::dev::DeviceDriver,
-                                        public yarp::os::PeriodicThread,
                                         public yarp::dev::WrapperSingle
 {
 public:
@@ -106,8 +105,14 @@ public:
     bool attach(yarp::dev::PolyDriver* poly) override;
     bool detach() override;
 
-    // yarp::os::PeriodicThread
-    void run() override;
+    /**
+     * @brief Read the images of the device and send them to the clients that are due. It is called
+     * periodically by the thread of the device, that is started by attach().
+     */
+    void run();
+    bool start();
+    void stop();
+    bool isRunning() const;
 
     /**
      * @brief Replace the factory of the LiveKit room. It must be called before open().
@@ -203,6 +208,7 @@ private:
         double packStepMm{0.0};
         dinrail::livekit_transport::VideoCodec codec{
             dinrail::livekit_transport::VideoCodec::Default};
+        cv::Mat yuv;
         cv::Mat packY;
         cv::Mat packU;
         cv::Mat packV;
@@ -274,6 +280,7 @@ private:
     bool m_stopWorker{false};
 
     double m_period{0.033};
+
     std::size_t m_maxClients{4};
     int m_depthVideoBitrateKbps{0};
     int m_packingThreads{0};
@@ -282,6 +289,9 @@ private:
     bool m_pacedDepth{true};
     std::unique_ptr<DepthSender> m_depthSender;
     double m_maxTotalPixelRate{0.0};
+
+    // Last, so that its thread is stopped first
+    dinrail::livekit_transport::PrecisePeriodicThread m_cycle;
 };
 
 #endif // DINRAIL_MULTIPLEIMAGES_NWS_LIVEKIT_H

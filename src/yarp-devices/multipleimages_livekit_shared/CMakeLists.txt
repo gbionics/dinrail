@@ -19,6 +19,8 @@ add_library(dinrail-multipleimages-livekit STATIC
     LiveKitTransport.h
     MultipleImagesLiveKitProtocol.cpp
     MultipleImagesLiveKitProtocol.h
+    PrecisePeriodicThread.cpp
+    PrecisePeriodicThread.h
     PreciseSleep.cpp
     PreciseSleep.h
 )

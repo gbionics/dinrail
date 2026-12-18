@@ -6,6 +6,8 @@
 
 #include "LiveKitTransport.h"
 
+#include <opencv2/imgproc.hpp>
+
 #include <algorithm>
 #include <map>
 #include <memory>
@@ -451,14 +453,35 @@ private:
                 continue;
             }
             dinrail::livekit_transport::I420FrameHandler handler;
+            dinrail::livekit_transport::VideoFrameHandler rgbaHandler;
             {
                 std::lock_guard<std::mutex> lock(subscriber->m_mutex);
                 const auto it = subscriber->m_i420Handlers.find({m_identity, trackName});
                 if (it == subscriber->m_i420Handlers.end())
                 {
-                    continue;
+                    // Like the SDK, that converts the frames for the subscribers of RGBA
+                    const auto rgba = subscriber->m_videoHandlers.find({m_identity, trackName});
+                    if (rgba == subscriber->m_videoHandlers.end())
+                    {
+                        continue;
+                    }
+                    rgbaHandler = rgba->second;
+                } else
+                {
+                    handler = it->second;
                 }
-                handler = it->second;
+            }
+            if (rgbaHandler)
+            {
+                const int uvSize = ((width + 1) / 2) * ((height + 1) / 2);
+                cv::Mat yuv(height + (height + 1) / 2, width, CV_8UC1);
+                std::copy(y, y + width * height, yuv.data);
+                std::copy(u, u + uvSize, yuv.data + width * height);
+                std::copy(v, v + uvSize, yuv.data + width * height + uvSize);
+                cv::Mat rgba;
+                cv::cvtColor(yuv, rgba, cv::COLOR_YUV2RGBA_I420);
+                rgbaHandler(rgba.data, width, height, metadata);
+                continue;
             }
             dinrail::livekit_transport::I420Frame frame;
             frame.y = y;
