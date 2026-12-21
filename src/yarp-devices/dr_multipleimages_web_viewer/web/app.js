@@ -11,6 +11,7 @@ const RECONNECT_PERIOD_MS = 3000;
 
 const elements = {
   cameras: document.getElementById("cameras"),
+  camerasOff: document.getElementById("cameras-off"),
   status: document.getElementById("status"),
   message: document.getElementById("message"),
   fps: document.getElementById("fps"),
@@ -70,6 +71,75 @@ function initializeControls(data) {
   );
 }
 
+const VIEW_ASPECT_RATIO = 4 / 3;
+const MIN_CARD_WIDTH = 240;
+let layoutColumns = 0;
+let layoutViewHeight = 0;
+
+// Choose the number of columns that shows the images as large as possible in the window
+function updateLayout() {
+  const container = elements.cameras;
+  const first = container.firstElementChild;
+  if (!first) return;
+  const count = container.children.length;
+  const gap = parseFloat(getComputedStyle(container).rowGap) || 0;
+  const cardStyle = getComputedStyle(first);
+  const padding = parseFloat(cardStyle.paddingLeft) + parseFloat(cardStyle.paddingRight);
+  const view = first.querySelector(".view");
+  const chrome = first.offsetHeight - view.offsetHeight;
+  const width = container.clientWidth;
+  const top = container.getBoundingClientRect().top + window.scrollY;
+  const bodyMargin = parseFloat(getComputedStyle(document.body).marginBottom) || 0;
+  const height = window.innerHeight - top - bodyMargin;
+
+  let bestColumns = 1;
+  let bestViewHeight = -Infinity;
+  for (let columns = 1; columns <= count; ++columns) {
+    const cardWidth = (width - (columns - 1) * gap) / columns;
+    if (columns > 1 && cardWidth < MIN_CARD_WIDTH) break;
+    const rows = Math.ceil(count / columns);
+    const viewHeight = Math.min(
+      (cardWidth - padding) / VIEW_ASPECT_RATIO,
+      (height - (rows - 1) * gap) / rows - chrome
+    );
+    if (viewHeight > bestViewHeight) {
+      bestColumns = columns;
+      bestViewHeight = viewHeight;
+    }
+  }
+
+  // When the window is too small, the page scrolls instead of making the images tiny
+  const viewHeight = Math.round(Math.max(bestViewHeight, 180));
+  if (bestColumns !== layoutColumns) {
+    layoutColumns = bestColumns;
+    container.style.gridTemplateColumns = "repeat(" + bestColumns + ", minmax(0, 1fr))";
+  }
+  if (viewHeight !== layoutViewHeight) {
+    layoutViewHeight = viewHeight;
+    container.style.setProperty("--view-max-height", viewHeight + "px");
+  }
+}
+
+// The images that are off are collapsed in a strip above the grid, so they do not take a cell of
+// it. Each container keeps the cards in the order of the images.
+function placeCamera(camera) {
+  const on = camera.checkbox.checked;
+  const container = on ? elements.cameras : elements.camerasOff;
+  camera.section.classList.toggle("off", !on);
+  if (camera.section.parentElement === container) return;
+  let next = null;
+  let found = false;
+  for (const other of cameras.values()) {
+    if (other === camera) {
+      found = true;
+    } else if (found && other.section.parentElement === container) {
+      next = other.section;
+      break;
+    }
+  }
+  container.insertBefore(camera.section, next);
+}
+
 function urlNumber(name, fallback) {
   const value = Number(urlParams.get(name));
   return urlParams.has(name) && Number.isFinite(value) ? value : fallback;
@@ -105,7 +175,6 @@ function createCamera(name) {
   info.append(stamp, rate);
 
   section.append(header, view, info);
-  elements.cameras.append(section);
 
   const camera = {
     name,
@@ -122,11 +191,21 @@ function createCamera(name) {
     playback: null,
   };
   checkbox.addEventListener("change", () => {
-    if (!checkbox.checked) showPlaceholder(camera, "Off");
+    showPlaceholder(
+      camera,
+      !checkbox.checked
+        ? "Off"
+        : camera.description?.state === "missing"
+          ? "Not available"
+          : "Waiting for the images..."
+    );
     showState(camera);
+    placeCamera(camera);
+    updateLayout();
     syncStream();
   });
   cameras.set(name, camera);
+  placeCamera(camera);
   return camera;
 }
 
@@ -186,6 +265,7 @@ async function poll() {
     } else if (elements.message.textContent.startsWith("No camera")) {
       setMessage("");
     }
+    updateLayout();
     syncStream();
   } catch (error) {
     setMessage("Cannot reach the viewer: " + error.message);
@@ -393,6 +473,7 @@ if (typeof LivekitClient === "undefined") {
   elements.zoom.addEventListener("change", () => {
     elements.cameras.style.setProperty("--zoom", elements.zoom.value);
   });
+  window.addEventListener("resize", updateLayout);
   poll();
   setInterval(updateRates, POLL_PERIOD_MS);
   connect();

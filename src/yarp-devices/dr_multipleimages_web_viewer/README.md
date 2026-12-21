@@ -21,7 +21,8 @@ It is built with the other LiveKit devices, if dinrail is compiled with `DINRAIL
 
 3. Open <http://localhost:8080> in a browser.
 
-The page shows a card for each image of the camera, with its state (`valid`, `not synchronized` or
+The page shows a card for each image of the camera, arranged in the grid that makes the images
+largest in the window (for example 2x2 for four images), with its state (`valid`, `not synchronized` or
 `missing`), format, size, stamp, and the size and rate of the video displayed by the browser.
 The rate has two measured values, both over the last seconds: `@ X fps` is how many times per second
 the stamp of the image really changes, sampled by the device at its `fps`, and `(Y frames/s
@@ -31,7 +32,8 @@ the device, or stops: the device keeps sending the last image, so `Y` can stay h
 the view without changing the stream resolution or rate.
 A checkbox turns
 each image on and off: images that are off are not read, rendered or sent to that browser, and their
-card says `off` instead of the state and stamp. DEPTH16
+card shrinks to its header, in a strip above the others, so the images that are on get more space.
+DEPTH16
 images are shown with colors (near is warm, far is cold, black has no measurement).
 
 To show the images of a remote robot, attach the viewer to a `dr_multipleimages_nwc_livekit`, as in
