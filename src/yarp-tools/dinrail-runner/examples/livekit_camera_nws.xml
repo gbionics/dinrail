@@ -20,6 +20,15 @@
         <param name="width">1280</param>
         <param name="height">720</param>
         <param name="test_pattern">true</param>
+        <!-- Two images for each format, so that a client can request them as a group, see
+             livekit_camera_nwc_viewer.xml. For a single rgb and depth camera, remove this group
+             to get the default images, named rgb and depth -->
+        <group name="images">
+            <group name="left"><param name="format">bgr8</param></group>
+            <group name="right"><param name="format">bgr8</param></group>
+            <group name="depth_left"><param name="format">depth16</param></group>
+            <group name="depth_right"><param name="format">depth16</param></group>
+        </group>
     </device>
 
     <device name="camera_nws" type="dr_multipleimages_nws_livekit">

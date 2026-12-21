@@ -404,6 +404,35 @@ void DinRailMultipleImagesNWSLiveKit::run()
     }
 }
 
+bool DinRailMultipleImagesNWSLiveKit::layoutMembers(ClientStream& stream)
+{
+    const cv::Size first = stream.members.front().transform.size();
+    const bool sameWidth = std::all_of(stream.members.begin(),
+                                       stream.members.end(),
+                                       [&](const StreamMember& member) {
+                                           return member.transform.size().width == first.width;
+                                       });
+    const bool sameHeight = std::all_of(stream.members.begin(),
+                                        stream.members.end(),
+                                        [&](const StreamMember& member) {
+                                            return member.transform.size().height == first.height;
+                                        });
+    if (!sameWidth && !sameHeight)
+    {
+        return false;
+    }
+
+    cv::Point next(0, 0);
+    for (StreamMember& member : stream.members)
+    {
+        member.offset = next;
+        const cv::Size size = member.transform.size();
+        (sameWidth ? next.y : next.x) += sameWidth ? size.height : size.width;
+    }
+    stream.size = sameWidth ? cv::Size(first.width, next.y) : cv::Size(next.x, first.height);
+    return true;
+}
+
 void DinRailMultipleImagesNWSLiveKit::publishToClient(Client& client,
                                                       std::chrono::steady_clock::time_point now)
 {
@@ -416,26 +445,55 @@ void DinRailMultipleImagesNWSLiveKit::publishToClient(Client& client,
         return;
     }
     client.lastSent = now;
-    for (ClientImage& image : client.images)
+    for (ClientStream& image : client.streams)
     {
-        const auto sample = m_data.images.find(image.name);
-        if (sample == m_data.images.end()
-            || sample->second.status.state() == dinrail::ImageState::MISSING)
+        // The images of a group are sent together, so all of them are needed
+        const dinrail::ImageSample* first = nullptr;
+        image.resized.create(image.size,
+                             image.format == dinrail::ImageFormat::DEPTH16 ? CV_16UC1
+                             : image.format == dinrail::ImageFormat::BGRA8 ? CV_8UC4
+                                                                           : CV_8UC3);
+        bool complete = true;
+        for (const StreamMember& member : image.members)
         {
-            continue;
+            const auto sample = m_data.images.find(member.name);
+            // The images of a group are sent as one, so they must be synchronized with each other
+            // already in the device, that is valid, and thus have the same stamp.
+            if (sample == m_data.images.end()
+                || sample->second.status.state() == dinrail::ImageState::MISSING
+                || (!image.group.empty()
+                    && sample->second.status.state() != dinrail::ImageState::VALID))
+            {
+                complete = false;
+                break;
+            }
+            if (!dinrail::hasImageFormat(sample->second.image, image.format))
+            {
+                yCWarning(MULTIPLEIMAGES_NWS) << "The image" << member.name
+                                              << "does not have the size or format that was "
+                                                 "requested";
+                complete = false;
+                break;
+            }
+            cv::Mat region = image.resized(cv::Rect(member.offset, member.transform.size()));
+            if (!member.transform.apply(sample->second.image, region, usesDataTrack(image.format)))
+            {
+                yCWarning(MULTIPLEIMAGES_NWS) << "The image" << member.name
+                                              << "does not have the size or format that was "
+                                                 "requested";
+                complete = false;
+                break;
+            }
+            first = first != nullptr ? first : &sample->second;
         }
-        if (!dinrail::hasImageFormat(sample->second.image, image.format)
-            || !image.transform.apply(sample->second.image,
-                                      image.resized,
-                                      usesDataTrack(image.format)))
+        if (!complete)
         {
-            yCWarning(MULTIPLEIMAGES_NWS) << "The image" << image.name
-                                          << "does not have the size or format that was requested";
             continue;
         }
 
-        // The stamp travels with the image, so they cannot be separated.
-        const dinrail::Stamp stamp = sample->second.status ? m_data.stamp : sample->second.stamp;
+        // The stamp travels with the image, so they cannot be separated. The images of a group
+        // are all valid, so they have the stamp of the device.
+        const dinrail::Stamp stamp = first->status ? m_data.stamp : first->stamp;
         if (image.sentAsData())
         {
             // The chunks of an image are spread over the period, so a large image does not make a
@@ -563,9 +621,9 @@ void DinRailMultipleImagesNWSLiveKit::publishClient(const std::string& identity,
             return;
         }
         room = m_room.get();
-        for (const ClientImage& image : client->second.images)
+        for (const ClientStream& image : client->second.streams)
         {
-            const cv::Size size = image.transform.size();
+            const cv::Size size = image.size;
             // A packed depth needs much more than the default bitrate of the room. Unless it is
             // set, it is a fraction of the bits per pixel of the raw image, with a minimum.
             const int bitrate = !image.packed ? 0
@@ -622,10 +680,10 @@ void DinRailMultipleImagesNWSLiveKit::publishClient(const std::string& identity,
         }
         for (std::size_t i = 0; i < specs.size(); ++i)
         {
-            client->second.images[i].video = std::move(videos[i]);
+            client->second.streams[i].video = std::move(videos[i]);
             if (depths[i])
             {
-                client->second.images[i].depth
+                client->second.streams[i].depth
                     = std::make_shared<DepthChannel>(std::move(depths[i]));
             }
         }
@@ -868,11 +926,20 @@ std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& 
     client.fps = request.fps > 0.0 ? request.fps : 1.0 / m_period;
     client.interval = std::chrono::round<std::chrono::nanoseconds>(
         std::chrono::duration<double>(1.0 / client.fps));
+    const auto isRequested = [&client](const std::string& name) {
+        return std::any_of(client.streams.begin(),
+                           client.streams.end(),
+                           [&](const ClientStream& stream) {
+                               return std::any_of(stream.members.begin(),
+                                                  stream.members.end(),
+                                                  [&](const StreamMember& member) {
+                                                      return member.name == name;
+                                                  });
+                           });
+    };
     for (const ImageRequest& requested : request.images)
     {
-        if (std::any_of(client.images.begin(), client.images.end(), [&](const ClientImage& image) {
-                return image.name == requested.name;
-            }))
+        if (isRequested(requested.name))
         {
             return reject(dinrail::StatusCode::InvalidArgument,
                           "The image " + requested.name + " is requested more than once");
@@ -903,10 +970,12 @@ std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& 
                               + " is invalid or larger than the native one");
         }
 
-        ClientImage image;
-        image.name = requested.name;
+        ClientStream image;
+        image.name = requested.group.empty() ? requested.name : groupStreamName(requested.group);
+        image.group = requested.group;
+        image.members.push_back({requested.name, *transform, cv::Point(0, 0)});
+        image.size = transform->size();
         image.format = *format;
-        image.transform = *transform;
         if (!requested.render.empty())
         {
             if ((requested.render != kRenderColormap && requested.render != kRenderPacked
@@ -973,7 +1042,59 @@ std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& 
             image.codec = *codec;
         }
         client.pixelRate += static_cast<double>(transform->size().area()) * client.fps;
-        client.images.push_back(std::move(image));
+
+        const auto sameGroup = requested.group.empty()
+                                   ? client.streams.end()
+                                   : std::find_if(client.streams.begin(),
+                                                  client.streams.end(),
+                                                  [&](const ClientStream& stream) {
+                                                      return stream.group == requested.group;
+                                                  });
+        if (sameGroup == client.streams.end())
+        {
+            client.streams.push_back(std::move(image));
+            continue;
+        }
+        if (sameGroup->format != image.format || sameGroup->colormap != image.colormap
+            || sameGroup->rangeMin != image.rangeMin || sameGroup->rangeMax != image.rangeMax
+            || sameGroup->packed != image.packed || sameGroup->packRangeMm != image.packRangeMm
+            || sameGroup->packStepMm != image.packStepMm || sameGroup->codec != image.codec)
+        {
+            return reject(dinrail::StatusCode::InvalidArgument,
+                          "The image " + requested.name + " cannot be in the group "
+                              + requested.group
+                              + ": the images of a group need the same format, rendering and "
+                                "codec");
+        }
+        sameGroup->members.push_back(std::move(image.members.front()));
+    }
+
+    // The images of a group are put one after the other, so that they make a single image
+    for (ClientStream& stream : client.streams)
+    {
+        if (!layoutMembers(stream))
+        {
+            return reject(dinrail::StatusCode::InvalidArgument,
+                          "The images of the group " + stream.group
+                              + " must have the same width or the same height");
+        }
+        if (stream.sentAsData() && static_cast<std::uint64_t>(stream.size.area()) > kMaxDepthPixels)
+        {
+            return reject(dinrail::StatusCode::InvalidArgument,
+                          "The depth image of " + stream.name + " is too large");
+        }
+    }
+    for (std::size_t i = 0; i < client.streams.size(); ++i)
+    {
+        if (std::any_of(client.streams.begin(),
+                        client.streams.begin() + static_cast<std::ptrdiff_t>(i),
+                        [&](const ClientStream& other) {
+                            return other.name == client.streams[i].name;
+                        }))
+        {
+            return reject(dinrail::StatusCode::InvalidArgument,
+                          "The name " + client.streams[i].name + " is used more than once");
+        }
     }
 
     if (m_maxTotalPixelRate > 0.0)
@@ -994,22 +1115,30 @@ std::string DinRailMultipleImagesNWSLiveKit::handleConfigure(const std::string& 
     // removed and the ones of the new request are published by the worker thread, as the SDK
     // cannot do it in the handler of an RPC. Until then, nothing is streamed to the client.
     client.generation = ++m_lastGeneration;
-    for (const ClientImage& image : client.images)
+    for (const ClientStream& image : client.streams)
     {
-        const cv::Size size = image.transform.size();
-        ImageStream stream;
-        stream.name = image.name;
-        // A depth image rendered with colors is sent as a color video
-        stream.format = image.colormap ? dinrail::ImageFormat::BGR8 : image.format;
-        stream.width = size.width;
-        stream.height = size.height;
-        stream.track = image.sentAsData() ? depthTrackName(caller, image.name)
-                                          : videoTrackName(caller, image.name);
-        stream.render = image.colormap ? kRenderColormap : image.packed ? kRenderPacked : "";
-        stream.packRangeMm = image.packRangeMm;
-        stream.packStepMm = image.packStepMm;
-        stream.codec = image.sentAsData() ? "" : videoCodecToString(image.codec);
-        reply.images.push_back(std::move(stream));
+        for (const StreamMember& member : image.members)
+        {
+            const cv::Size size = member.transform.size();
+            ImageStream stream;
+            stream.name = member.name;
+            // A depth image rendered with colors is sent as a color video
+            stream.format = image.colormap ? dinrail::ImageFormat::BGR8 : image.format;
+            stream.width = size.width;
+            stream.height = size.height;
+            stream.track = image.sentAsData() ? depthTrackName(caller, image.name)
+                                              : videoTrackName(caller, image.name);
+            stream.render = image.colormap ? kRenderColormap : image.packed ? kRenderPacked : "";
+            stream.packRangeMm = image.packRangeMm;
+            stream.packStepMm = image.packStepMm;
+            stream.codec = image.sentAsData() ? "" : videoCodecToString(image.codec);
+            stream.group = image.group;
+            stream.x = member.offset.x;
+            stream.y = member.offset.y;
+            stream.frameWidth = image.size.width;
+            stream.frameHeight = image.size.height;
+            reply.images.push_back(std::move(stream));
+        }
     }
     reply.fps = client.fps;
 
@@ -1051,11 +1180,20 @@ std::string DinRailMultipleImagesNWSLiveKit::handleGetIntrinsics(const std::stri
     {
         return fail(dinrail::StatusCode::FailedPrecondition);
     }
-    const auto image
-        = std::find_if(client->second.images.begin(),
-                       client->second.images.end(),
-                       [&](const ClientImage& candidate) { return candidate.name == imageName; });
-    if (image == client->second.images.end())
+    const StreamMember* member = nullptr;
+    for (const ClientStream& stream : client->second.streams)
+    {
+        const auto found = std::find_if(stream.members.begin(),
+                                        stream.members.end(),
+                                        [&](const StreamMember& candidate) {
+                                            return candidate.name == imageName;
+                                        });
+        if (found != stream.members.end())
+        {
+            member = &*found;
+        }
+    }
+    if (member == nullptr)
     {
         return fail(dinrail::StatusCode::NotFound);
     }
@@ -1066,7 +1204,7 @@ std::string DinRailMultipleImagesNWSLiveKit::handleGetIntrinsics(const std::stri
     {
         return fail(status.code());
     }
-    reply.intrinsics = image->transform.transformIntrinsics(native);
+    reply.intrinsics = member->transform.transformIntrinsics(native);
     return encode(reply);
 }
 
@@ -1088,11 +1226,14 @@ std::string DinRailMultipleImagesNWSLiveKit::handleGetFrameNames(const std::stri
         reply.status = status.code();
         return encode(reply);
     }
-    for (const ClientImage& image : client->second.images)
+    for (const ClientStream& stream : client->second.streams)
     {
-        if (const auto name = frameNames.find(image.name); name != frameNames.end())
+        for (const StreamMember& member : stream.members)
         {
-            reply.frameNames.emplace(*name);
+            if (const auto name = frameNames.find(member.name); name != frameNames.end())
+            {
+                reply.frameNames.emplace(*name);
+            }
         }
     }
     return encode(reply);
@@ -1126,12 +1267,15 @@ std::string DinRailMultipleImagesNWSLiveKit::handleGetExtrinsics(const std::stri
         return encode(reply);
     }
     reply.extrinsics.stamp = extrinsics.stamp;
-    for (const ClientImage& image : client->second.images)
+    for (const ClientStream& stream : client->second.streams)
     {
-        if (const auto transform = extrinsics.transforms.find(image.name);
-            transform != extrinsics.transforms.end())
+        for (const StreamMember& member : stream.members)
         {
-            reply.extrinsics.transforms.emplace(*transform);
+            if (const auto transform = extrinsics.transforms.find(member.name);
+                transform != extrinsics.transforms.end())
+            {
+                reply.extrinsics.transforms.emplace(*transform);
+            }
         }
     }
     return encode(reply);

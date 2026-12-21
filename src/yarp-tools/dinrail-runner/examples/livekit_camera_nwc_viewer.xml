@@ -8,6 +8,11 @@
   The client requests only the images, size and rate listed below, and the viewer can only show them.
   The server, the client and the viewer join the same room, so they need different identities.
   Start livekit_camera_nws.xml before this file.
+
+  The images with the same `group` are sent by the server as a single image (stacked vertically if they
+  have the same width, side by side if they have the same height) and separated by the client, so
+  they never lose their synchronization. They must have the same format and encoding. To compare, remove the
+  `group` parameters: each image is then sent on its own track.
 -->
 <robot name="dinrail-runner-livekit-camera-nwc-viewer"
     build="0"
@@ -24,16 +29,31 @@
              Optional: without it, the maximum rate of the server is used -->
         <!-- <param name="fps">10</param> -->
         <group name="images">
-            <group name="rgb">
-                <param name="width">0</param>
-                <param name="height">0</param>
+            <!-- Sent together in a single video of 640x720 -->
+            <group name="left">
+                <param name="width">640</param>
+                <param name="height">360</param>
+                <param name="group">stereo</param>
             </group>
-            <group name="depth">
-                <param name="width">0</param>
-                <param name="height">0</param>
-                <!-- Optional: send the depth as a video, smaller but approximated (even size only).
-                     The default is lossless -->
+            <group name="right">
+                <param name="width">640</param>
+                <param name="height">360</param>
+                <param name="group">stereo</param>
+            </group>
+            <!-- Sent together in a single video of 640x720. Optional: send the depth as a video,
+                 smaller but approximated (even size only). The default is lossless, that is also
+                 sent as a single message if the images are in a group -->
+            <group name="depth_left">
+                <param name="width">640</param>
+                <param name="height">360</param>
                 <param name="encoding">lossy</param>
+                <param name="group">stereo_depth</param>
+            </group>
+            <group name="depth_right">
+                <param name="width">640</param>
+                <param name="height">360</param>
+                <param name="encoding">lossy</param>
+                <param name="group">stereo_depth</param>
             </group>
         </group>
     </device>

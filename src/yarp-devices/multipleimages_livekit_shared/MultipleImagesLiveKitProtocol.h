@@ -27,13 +27,20 @@
  *   number and `user_timestamp` the time in microseconds), and in the header of the depth chunks.
  * - The calibration (intrinsics, frame names, extrinsics) is requested through RPC.
  *
+ * - Images of the same format, with a common dimension, can be requested in a `group`. They are
+ * sent as a single image, in one track, so that they can never lose their synchronization, and the
+ *   client splits them: the reply tells where each image is in the image of the track.
+ *
  * Requests and replies are UTF-8 JSON strings. The tracks are named after the identity of the
  * client, so that the tracks of different clients never collide.
  */
 namespace dinrail::multipleimages_livekit
 {
 
-inline constexpr int kProtocolVersion = 7;
+inline constexpr int kProtocolVersion = 8;
+
+/** The largest number of pixels of a depth image, or of a group of depth images sent together. */
+inline constexpr std::uint64_t kMaxDepthPixels = std::uint64_t{1} << 24;
 
 inline constexpr const char* kConfigureMethod = "dinrail.multipleimages.configure";
 inline constexpr const char* kGetIntrinsicsMethod = "dinrail.multipleimages.get_intrinsics";
@@ -47,6 +54,11 @@ std::optional<int> peekVersion(const std::string& payload);
 std::string videoTrackName(const std::string& clientIdentity, const std::string& imageName);
 /** Name of the data track with the frames of a depth image sent to a client. */
 std::string depthTrackName(const std::string& clientIdentity, const std::string& imageName);
+/**
+ * Name used instead of the name of an image to build the track of a group of images. The track of
+ * the group is `videoTrackName()` or `depthTrackName()` of this name.
+ */
+std::string groupStreamName(const std::string& group);
 
 /** The time of a stamp is sent in microseconds, so its resolution on the network is 1 us. */
 inline std::uint64_t stampTimeUs(const Stamp& stamp)
@@ -90,6 +102,14 @@ struct ImageRequest
      * one of the server. It is an error for an image that is sent in a data track.
      */
     std::string codec;
+
+    /**
+     * Name of the group of images that are sent together as a single image, empty to send the
+     * image on its own. The images of a group must have the same format, `render`, depth range,
+     * packing parameters and codec, and either the same width (they are stacked vertically) or
+     * the same height (they are placed side by side), after the resizing.
+     */
+    std::string group;
 };
 
 /**
@@ -138,6 +158,16 @@ struct ImageStream
     double packStepMm{0.0};
     /** The codec that the server used for the video track, empty if it is the default one. */
     std::string codec;
+    /** The group of the image, empty if it is sent on its own. */
+    std::string group;
+    /**
+     * Position of the image in the image of the track, and size of the latter. If the size is 0,
+     * the image is the whole image of the track.
+     */
+    int x{0};
+    int y{0};
+    int frameWidth{0};
+    int frameHeight{0};
 
     /** The image is in a data track instead of a video track. */
     bool onDataTrack() const

@@ -74,7 +74,12 @@
  *   that asked for them, so the images that arrive are complete. The link has a limited
  *   throughput (about 8 MB/s in the tests on localhost): if the previous image has not been sent
  *   yet when a new one is due, the new one is skipped;
- * - every frame carries the stamp of its image.
+ * - every frame carries the stamp of its image;
+ * - the images that a client requests in a `group` are sent as a single image of the same kind,
+ *   stacked vertically if they have the same width, otherwise side by side if they have the same
+ *   height, with the stamp of the device. The track is named `<client identity>/group/<group>`
+ *   (and `<client identity>/group/<group>/depth` for the lossless depth images). A group is sent
+ *   only when all its images are valid, that is available and synchronized in the device.
  *
  * Video tracks are encoded by LiveKit with a lossy codec and without alpha channel.
  *
@@ -192,11 +197,25 @@ private:
     // Thread that sends the chunks of the depth images at the time that is due
     class DepthSender;
 
-    struct ClientImage
+    // An image of the device, and where it is in the image of its stream
+    struct StreamMember
     {
         std::string name;
-        dinrail::ImageFormat format{dinrail::ImageFormat::BGR8};
         dinrail::multipleimages_livekit::ImageStreamTransform transform;
+        cv::Point offset;
+    };
+
+    // An image sent to a client: the one of a track, that can be made of several images of the
+    // device that were requested as a group
+    struct ClientStream
+    {
+        // The name of the image, or the one that is used for the track of a group
+        std::string name;
+        std::string group;
+        std::vector<StreamMember> members;
+        // Size of the image of the track
+        cv::Size size;
+        dinrail::ImageFormat format{dinrail::ImageFormat::BGR8};
         // A DEPTH16 image rendered with colors is sent as a video, with the depth range
         bool colormap{false};
         double rangeMin{0.0};
@@ -228,7 +247,7 @@ private:
 
     struct Client
     {
-        std::vector<ClientImage> images;
+        std::vector<ClientStream> streams;
         // All the images are sent together at this rate
         double fps{0.0};
         std::chrono::nanoseconds interval{0};
@@ -246,6 +265,11 @@ private:
     std::string handleGetExtrinsics(const std::string& caller, const std::string& payload);
 
     void publishToClient(Client& client, std::chrono::steady_clock::time_point now);
+
+    // Place the images of a group one after the other, and compute the size of the stream:
+    // vertically if they all have the same width, otherwise side by side if they have the same
+    // height. It fails if they have no common dimension.
+    static bool layoutMembers(ClientStream& stream);
 
     // The following functions talk to the LiveKit SDK, that can block until the room answers.
     // They run in the worker thread, with no lock held, and never in the SDK handlers.

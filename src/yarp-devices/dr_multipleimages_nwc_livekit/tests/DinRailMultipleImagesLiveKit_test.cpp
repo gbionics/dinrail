@@ -47,8 +47,9 @@ using mock::SimulatedCamera;
 class Setup
 {
 public:
-    explicit Setup(const std::string& serverParameters = "")
+    explicit Setup(const std::string& serverParameters = "", bool extraImages = false)
         : m_serverParameters(serverParameters)
+        , m_camera(kWidth, kHeight, false, extraImages)
     {
         m_server.setClock([this] { return m_now; });
         m_server.setPacedDepth(false);
@@ -142,7 +143,7 @@ public:
 private:
     std::string m_serverParameters;
     yarp::os::Network m_network;
-    SimulatedCamera m_camera{kWidth, kHeight};
+    SimulatedCamera m_camera;
     DinRailMultipleImagesNWSLiveKit m_server;
     std::chrono::steady_clock::time_point m_now{std::chrono::steady_clock::time_point{} + 1s};
     std::chrono::nanoseconds m_cameraTime{1000ns};
@@ -1588,6 +1589,154 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::MultipleClients", "[yarp::dev]
     full->close();
     setup.settle();
     CHECK(setup.hub.trackNames().empty());
+}
+
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::Groups", "[yarp::dev]")
+{
+    Setup setup("", true);
+    dinrail::MultipleImagesData data;
+    const auto blue = [](const dinrail::ImageSample& sample, int row, int col) {
+        return static_cast<int>(sample.image.at<cv::Vec3b>(row, col)[0]);
+    };
+
+    SECTION("Images with the same width are stacked in a single track")
+    {
+        auto client = setup.openClient("client_a",
+                                       "(fps 10) (images (rgb (width 32) (height 24) (group "
+                                       "pair)) (rgb2 (width 32) (height 24) (group pair)) "
+                                       "(depth))");
+        REQUIRE(client);
+        // One track for the two images, and the mock checks the size of its frames
+        CHECK(setup.hub.trackNames()
+              == std::vector<std::string>{"client_a/depth/depth", "client_a/group/pair"});
+
+        setup.step(0ms);
+        REQUIRE(client->getImages(data).ok());
+        CHECK(data.allImagesValid());
+        REQUIRE(data.images.size() == 3);
+        // The video is converted to and from I420, so the colors are not exact
+        const int expectedRgb = (10 + setup.sequence()) % 200;
+        const int expectedRgb2 = (100 + setup.sequence()) % 200;
+        for (int row : {1, 22})
+        {
+            CHECK(data.images.at("rgb").image.size() == cv::Size(32, 24));
+            CHECK(data.images.at("rgb2").image.size() == cv::Size(32, 24));
+            CHECK(std::abs(blue(data.images.at("rgb"), row, 5) - expectedRgb) <= 3);
+            CHECK(std::abs(blue(data.images.at("rgb2"), row, 5) - expectedRgb2) <= 3);
+        }
+        CHECK(data.images.at("rgb").stamp.time == setup.cameraTime());
+        CHECK(data.images.at("rgb2").stamp.sequenceNumber == setup.sequence());
+
+        // The calibration is the one of each image, not of the track
+        dinrail::CameraIntrinsics intrinsics;
+        REQUIRE(client->getImageIntrinsics("rgb2", intrinsics).ok());
+        CHECK(intrinsics.cameraMatrix(0, 0) == Catch::Approx(25.0));
+        CHECK(intrinsics.cameraMatrix(1, 2) == Catch::Approx((24 + 0.5) * 0.5 - 0.5));
+        std::unordered_map<std::string, std::string> frameNames;
+        REQUIRE(client->getImagesFrameNames(frameNames).ok());
+        CHECK(frameNames.size() == 3);
+        CHECK(frameNames.at("rgb2") == "rgb2_optical");
+        dinrail::ImagesExtrinsics extrinsics;
+        REQUIRE(client->getImagesExtrinsics("base", extrinsics).ok());
+        CHECK(extrinsics.transforms.at("rgb2")(0, 3) == -0.1);
+
+        // The images are sent when the group is due
+        setup.step(150ms);
+        REQUIRE(client->getImages(data).ok());
+        CHECK(data.allImagesValid());
+        CHECK(data.images.at("rgb").stamp.time == data.images.at("rgb2").stamp.time);
+        CHECK(data.stamp.time == setup.cameraTime());
+    }
+
+    SECTION("Images with the same height are placed side by side")
+    {
+        auto client = setup.openClient("client_a",
+                                       "(fps 10) (images (rgb (width 32) (height 24) (group "
+                                       "pair)) (rgb2 (width 16) (height 24) (group pair)))");
+        REQUIRE(client);
+        setup.step(0ms);
+        REQUIRE(client->getImages(data).ok());
+        CHECK(data.allImagesValid());
+        CHECK(data.images.at("rgb").image.size() == cv::Size(32, 24));
+        CHECK(data.images.at("rgb2").image.size() == cv::Size(16, 24));
+        CHECK(std::abs(blue(data.images.at("rgb"), 12, 31) - (10 + setup.sequence()) % 200) <= 3);
+        CHECK(std::abs(blue(data.images.at("rgb2"), 12, 0) - (100 + setup.sequence()) % 200) <= 3);
+    }
+
+    SECTION("Lossless depth images are sent in a single message")
+    {
+        auto client = setup.openClient("client_a",
+                                       "(fps 10) (images (depth (group d)) (depth2 (group d)))");
+        REQUIRE(client);
+        CHECK(setup.hub.trackNames() == std::vector<std::string>{"client_a/group/d/depth"});
+        setup.step(0ms);
+        REQUIRE(client->getImages(data).ok());
+        CHECK(data.allImagesValid());
+        CHECK(sameImage(data.images.at("depth").image, setup.camera().depthImage()));
+        CHECK(sameImage(data.images.at("depth2").image, setup.camera().depth2Image()));
+
+        // The images of a group are sent or skipped together, also if they are not synchronized
+        setup.step(200ms, dinrail::ImageState::MISSING);
+        REQUIRE(client->getImages(data).ok());
+        CHECK(data.images.at("depth").stamp.time == data.images.at("depth2").stamp.time);
+        CHECK(data.images.at("depth").stamp.time < setup.cameraTime());
+        setup.step(200ms, dinrail::ImageState::NOT_SYNCHRONIZED);
+        REQUIRE(client->getImages(data).ok());
+        CHECK(data.images.at("depth").stamp.time < setup.cameraTime());
+        CHECK(data.images.at("depth2").stamp.time < setup.cameraTime());
+
+        // An image that is not in a group is sent also if it is not synchronized
+        auto single = setup.openClient("client_b", "(fps 10) (images (depth))");
+        REQUIRE(single);
+        setup.step(200ms, dinrail::ImageState::NOT_SYNCHRONIZED);
+        REQUIRE(single->getImages(data).ok());
+        CHECK(data.images.at("depth").stamp.time == setup.cameraTime());
+    }
+
+    SECTION("Lossy depth images share a video")
+    {
+        auto client = setup.openClient("client_a",
+                                       "(fps 10) (images (depth (encoding lossy) (group d)) "
+                                       "(depth2 "
+                                       "(encoding lossy) (group d)))");
+        REQUIRE(client);
+        CHECK(setup.hub.trackNames() == std::vector<std::string>{"client_a/group/d"});
+        setup.step(0ms);
+        REQUIRE(client->getImages(data).ok());
+        CHECK(data.allImagesValid());
+        for (const auto& [name, expected] :
+             {std::pair<const char*, cv::Mat>{"depth", setup.camera().depthImage()},
+              std::pair<const char*, cv::Mat>{"depth2", setup.camera().depth2Image()}})
+        {
+            const cv::Mat& received = data.images.at(name).image;
+            REQUIRE(received.size() == expected.size());
+            CHECK(cv::countNonZero((received == 0) != (expected == 0)) == 0);
+            double worst = 0.0;
+            cv::minMaxLoc(cv::abs(cv::Mat1d(received) - cv::Mat1d(expected)), nullptr, &worst);
+            CHECK(worst < 120.0);
+        }
+    }
+
+    SECTION("The images of a group need to be compatible")
+    {
+        // Different formats
+        CHECK_FALSE(setup.openClient("c", "(fps 10) (images (rgb (group g)) (depth (group g)))"));
+        // No common dimension: 32x24 and 16x16
+        CHECK_FALSE(setup.openClient("c",
+                                     "(fps 10) (images (rgb (width 32) (height 24) (group g)) "
+                                     "(rgb2 (width 16) (height 16) (group g)))"));
+        // Different codecs, different encodings
+        CHECK_FALSE(setup.openClient("c",
+                                     "(fps 10) (images (rgb (codec vp8) (group g)) (rgb2 (codec "
+                                     "vp9) (group g)))"));
+        CHECK_FALSE(setup.openClient("c",
+                                     "(fps 10) (images (depth (encoding lossy) (group g)) "
+                                     "(depth2 (group g)))"));
+        // An empty name is not a group
+        CHECK_FALSE(setup.openClient("c", "(fps 10) (images (rgb (group \"\")))"));
+        CHECK(setup.hub.trackNames().empty());
+        CHECK(setup.openClient("c", "(fps 10) (images (rgb (group g)) (rgb2 (group g)))"));
+    }
 }
 
 TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::LossyDepth", "[yarp::dev]")

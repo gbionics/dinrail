@@ -61,6 +61,16 @@
  * | width          | int    | pixel | 0 (native)    | No       | Width of the image. If width and height are set, the image is cropped to their aspect ratio |
  * | height         | int    | pixel | 0 (native)    | No       | Height of the image, it must be set together with width                                  |
  * | codec          | string | -     | server: `video_codec` | No | Codec of the video track (`vp8`, `vp9`, `h264`, `h265` or `av1`). Not for a depth image that is sent without loss, as it is not a video |
+ * | group          | string | -     | -             | No       | Name of a group of images that are sent together as a single image, see below            |
+ *
+ * The images with the same `group` are sent by the server as a single image (in a single video
+ * track, or in a single message for the lossless depth images), and the device separates them, so
+ * that the user does not see the difference. As they come from the same frame, they cannot lose
+ * their synchronization, and they all have the stamp of the device. The images of a
+ * group must have the same format, `encoding`, `range_m`, `step_mm` and `codec`, and after the
+ * resizing they must have the same width (they are stacked vertically) or the same height (they are
+ * placed side by side), otherwise the device fails to open. The size of a lossy depth image must be
+ * even, as for the other ones.
  *
  * The images that are not depth images are always sent as a video, with a lossy codec. A depth
  * image has these additional parameters, that **only a depth image can have**: the device fails to
@@ -159,6 +169,9 @@ private:
     {
         dinrail::multipleimages_livekit::ImageStream stream;
         bool streamKnown{false};
+        // The name of the stream that carries the image: the one of the image, or the one of its
+        // group, that is shared by the images that are sent together
+        std::string streamName;
         // The unpacking of a `lossy` depth image
         std::optional<dinrail::multipleimages_livekit::DepthPacking> packing;
 
@@ -166,7 +179,8 @@ private:
         std::deque<ReceivedFrame> history;
 
         // The depth image being received, and the time of the last one that was finished, to
-        // discard the late chunks of the images that are already finished
+        // discard the late chunks of the images that are already finished. They are kept by the
+        // first image of the stream, as the one that is received has the images of the whole group.
         std::optional<DepthAssembly> assembly;
         std::optional<std::chrono::nanoseconds> lastFinished;
         // Depth images that were discarded for the lack of pixels, to tell it to the user
@@ -181,15 +195,21 @@ private:
     void requestConfiguration();
     void workerLoop();
 
-    void onVideoFrame(const std::string& name,
+    // The images carried by a stream, sorted by name: just one, unless they are a group. Empty if
+    // the streams are not known yet. The mutex must be locked.
+    std::vector<ImageState*> streamImages(const std::string& streamName);
+    // Split an image of a stream between the images that it carries, and store them with its stamp
+    void storeStream(const std::string& streamName, const dinrail::Stamp& stamp, cv::Mat&& frame);
+
+    void onVideoFrame(const std::string& streamName,
                       const std::uint8_t* rgba,
                       int width,
                       int height,
                       const std::optional<dinrail::livekit_transport::FrameMetadata>& metadata);
-    void onPackedFrame(const std::string& name,
+    void onPackedFrame(const std::string& streamName,
                        const dinrail::livekit_transport::I420Frame& frame,
                        const std::optional<dinrail::livekit_transport::FrameMetadata>& metadata);
-    void onDepthChunk(const std::string& name, const std::vector<std::uint8_t>& payload);
+    void onDepthChunk(const std::string& streamName, const std::vector<std::uint8_t>& payload);
     void addDepthChunk(ImageState& state,
                        const dinrail::multipleimages_livekit::DepthChunk& chunk,
                        const std::vector<std::uint16_t>& pixels);
@@ -210,7 +230,7 @@ private:
 
     std::mutex m_mutex;
     std::shared_ptr<dinrail::livekit_transport::IRoom> m_room;
-    std::unordered_map<std::string, ImageState> m_images;
+    std::map<std::string, ImageState> m_images;
     bool m_configured{false};
 
     std::mutex m_workerMutex;

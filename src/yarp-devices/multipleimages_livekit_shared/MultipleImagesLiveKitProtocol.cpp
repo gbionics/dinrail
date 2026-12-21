@@ -22,7 +22,6 @@ using json = nlohmann::json;
 
 // Sequence number, width, height, start and count (32 bit each) and the time (64 bit)
 constexpr std::size_t kDepthChunkHeaderSize = 5 * sizeof(std::uint32_t) + sizeof(std::uint64_t);
-constexpr std::uint64_t kMaxDepthPixels = std::uint64_t{1} << 24;
 
 json toJson(const Stamp& stamp)
 {
@@ -160,6 +159,11 @@ std::string depthTrackName(const std::string& clientIdentity, const std::string&
     return clientIdentity + "/" + imageName + "/depth";
 }
 
+std::string groupStreamName(const std::string& group)
+{
+    return "group/" + group;
+}
+
 std::string encode(const ConfigureRequest& request)
 {
     json images = json::array();
@@ -177,6 +181,10 @@ std::string encode(const ConfigureRequest& request)
         if (!image.codec.empty())
         {
             entry["codec"] = image.codec;
+        }
+        if (!image.group.empty())
+        {
+            entry["group"] = image.group;
         }
         images.push_back(std::move(entry));
     }
@@ -209,6 +217,7 @@ bool decode(const std::string& payload, ConfigureRequest& request)
             image.packRangeMm = get<double>(entry, "pack_range_mm").value_or(0.0);
             image.packStepMm = get<double>(entry, "pack_step_mm").value_or(0.0);
             image.codec = get<std::string>(entry, "codec").value_or("");
+            image.group = get<std::string>(entry, "group").value_or("");
             decoded.images.push_back(std::move(image));
         }
         request = std::move(decoded);
@@ -229,7 +238,12 @@ std::string encode(const ConfigureReply& reply)
                           {"render", image.render},
                           {"pack_range_mm", image.packRangeMm},
                           {"pack_step_mm", image.packStepMm},
-                          {"codec", image.codec}});
+                          {"codec", image.codec},
+                          {"group", image.group},
+                          {"x", image.x},
+                          {"y", image.y},
+                          {"frame_width", image.frameWidth},
+                          {"frame_height", image.frameHeight}});
     }
     return json{{"version", kProtocolVersion},
                 {"status", static_cast<int>(reply.status)},
@@ -278,6 +292,23 @@ bool decode(const std::string& payload, ConfigureReply& reply)
                 image.packRangeMm = get<double>(entry, "pack_range_mm").value_or(0.0);
                 image.packStepMm = get<double>(entry, "pack_step_mm").value_or(0.0);
                 image.codec = get<std::string>(entry, "codec").value_or("");
+                image.group = get<std::string>(entry, "group").value_or("");
+                // Without the size of the stream, the image is the whole stream
+                const auto x = get<int>(entry, "x").value_or(0);
+                const auto y = get<int>(entry, "y").value_or(0);
+                int frameWidth = get<int>(entry, "frame_width").value_or(0);
+                int frameHeight = get<int>(entry, "frame_height").value_or(0);
+                frameWidth = frameWidth != 0 ? frameWidth : image.width;
+                frameHeight = frameHeight != 0 ? frameHeight : image.height;
+                if (x < 0 || y < 0 || x + image.width > frameWidth
+                    || y + image.height > frameHeight)
+                {
+                    return false;
+                }
+                image.x = x;
+                image.y = y;
+                image.frameWidth = frameWidth;
+                image.frameHeight = frameHeight;
                 decoded.images.push_back(std::move(image));
             }
         }

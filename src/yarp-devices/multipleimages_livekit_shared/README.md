@@ -59,6 +59,7 @@ image: all the images are sent together, so that they are synchronized.
 | width          | int    | pixel | 0 (native)    | No       | Width of the image, together with height                                     |
 | height         | int    | pixel | 0 (native)    | No       | Height of the image, together with width                                     |
 | codec          | string | -     | `video_codec` of the server | No | Codec of the video track, see [Codecs](#codecs). Not for a depth image that is sent without loss, as it is not a video |
+| group          | string | -     | -             | No       | Name of a group of images that are sent as a single image, see [Groups](#groups)  |
 
 The images that are not depth images are always sent as a video, with a lossy codec. A depth image has
 these additional parameters, that **only a depth image can have**: the device fails to open if another
@@ -121,6 +122,7 @@ For each client, identified by the identity in its token, the server publishes:
 | `<client identity>/<image name>`          | video | BGR8 and BGRA8 images, as RGBA frames. The stamp is in the frame metadata: the sequence number in `frame_id` and the time in microseconds in `user_timestamp` |
 | `<client identity>/<image name>`          | video | DEPTH16 images that were requested as `lossy` (`"render": "packed"`), as I420 frames, see [Lossy depth](#lossy-depth). The stamp is in the frame metadata as for the other videos |
 | `<client identity>/<image name>/depth`    | byte stream | DEPTH16 images sent without loss, only to the client. Each stream is a message with the stamp (sequence number and time in microseconds), the size of the image, and the range of pixels of the message, then these pixels compressed without loss with RVL, see `DepthChunk` in `MultipleImagesLiveKitProtocol.h` |
+| `<client identity>/group/<group>` and `<client identity>/group/<group>/depth` | video, byte stream | The same as above, for the images that were requested in a [group](#groups): the image of the track has all of them |
 
 The time of the stamps has the resolution of a microsecond on the network.
 
@@ -193,6 +195,33 @@ and a few pixels at the edges of a depth discontinuity can be wrong by a large a
 their validity: a lossy video cannot preserve them. Use the lossless encoding when this is not
 acceptable. Packing or unpacking a 720p image takes about 4 ms on a desktop CPU, using all its cores (`packing_threads` limits them). The
 rate was limited by the timer of the server on Windows (about 28 Hz for the video too).
+
+## Groups
+
+The images of a client are sent on different tracks, so they do not arrive together, and `getImages()` has to
+match them with `sync_tolerance`. Images of the same format can be sent as a single image with the `group`
+parameter, so that they travel in the same frame and are always synchronized. The NWC separates them, so the
+user gets the same images as without the group, with the intrinsics, frame names and extrinsics of each one:
+
+~~~xml
+<group name="images">
+  <group name="left"><param name="width">640</param><param name="height">480</param><param name="group">stereo</param></group>
+  <group name="right"><param name="width">640</param><param name="height">480</param><param name="group">stereo</param></group>
+  <group name="depth"/>
+</group>
+~~~
+
+* The images of a group must have the same format, `encoding`, `range_m`, `step_mm` and `codec`. After the
+  cropping and resizing they must have the same width, and then they are stacked vertically, or the same
+  height, and then they are placed side by side. Otherwise the server rejects the request.
+* A group is a single image, so it is sent as a video track (lossless depth: as a message) named
+  `<client identity>/group/<group>`, with the stamp of the device. The server sends the
+  group only when all its images are valid, that is available and synchronized in the device, so
+  that they have the same stamp. A video of a group has the size of the whole image,
+  and a lossless depth group must have at most 2^24 pixels.
+* In the protocol, the request has `"group"` for each image, and the reply has `"group"`, the position
+  `"x"`, `"y"` of the image and the size `"frame_width"`, `"frame_height"` of the track (the whole image if
+  they are missing or 0).
 
 ## Codecs
 

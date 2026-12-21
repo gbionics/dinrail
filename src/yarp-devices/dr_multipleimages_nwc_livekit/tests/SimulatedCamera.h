@@ -20,6 +20,8 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace mock
@@ -43,9 +45,12 @@ public:
 class SimulatedCamera
 {
 public:
-    SimulatedCamera(int width, int height, bool testPattern = false)
+    // With `extraImages`, the camera also provides `rgb2` and `depth2`, to have images of the same
+    // format that can be sent together.
+    SimulatedCamera(int width, int height, bool testPattern = false, bool extraImages = false)
         : m_width(width)
         , m_height(height)
+        , m_extraImages(extraImages)
     {
         using namespace std::chrono_literals;
 
@@ -57,7 +62,10 @@ public:
         (void)registered;
 
         yarp::os::Property config;
-        config.fromString("(images (rgb (format bgr8)) (depth (format depth16)))");
+        config.fromString(extraImages ? "(images (rgb (format bgr8)) (depth (format depth16)) "
+                                        "(rgb2 (format bgr8)) "
+                                        "(depth2 (format depth16)))"
+                                      : "(images (rgb (format bgr8)) (depth (format depth16)))");
         config.put("device", "test_dr_camera_fake");
         config.put("test_pattern", yarp::os::Value::makeValue(testPattern ? "true" : "false"));
         config.put("width", width);
@@ -74,14 +82,24 @@ public:
         intrinsics.distortionCoefficients = std::vector<double>{0.1, 0.01, 0.0, 0.0, 0.0};
         REQUIRE(m_simulation->setImageIntrinsics("rgb", intrinsics).ok());
         REQUIRE(m_simulation->setImageIntrinsics("depth", intrinsics).ok());
-        REQUIRE(
-            m_simulation->setImagesFrameNames({{"rgb", "rgb_optical"}, {"depth", "depth_optical"}})
-                .ok());
         dinrail::ImagesExtrinsics extrinsics;
         extrinsics.stamp = {5ns, 7};
         extrinsics.transforms["rgb"] = cv::Matx44d::eye();
         extrinsics.transforms["rgb"](0, 3) = 0.1;
         extrinsics.transforms["depth"] = cv::Matx44d::eye();
+        std::unordered_map<std::string, std::string> frameNames{{"rgb", "rgb_optical"},
+                                                                {"depth", "depth_optical"}};
+        if (extraImages)
+        {
+            REQUIRE(m_simulation->setImageIntrinsics("rgb2", intrinsics).ok());
+            REQUIRE(m_simulation->setImageIntrinsics("depth2", intrinsics).ok());
+            frameNames["rgb2"] = "rgb2_optical";
+            frameNames["depth2"] = "depth2_optical";
+            extrinsics.transforms["rgb2"] = cv::Matx44d::eye();
+            extrinsics.transforms["rgb2"](0, 3) = -0.1;
+            extrinsics.transforms["depth2"] = cv::Matx44d::eye();
+        }
+        REQUIRE(m_simulation->setImagesFrameNames(frameNames).ok());
         REQUIRE(m_simulation->setImagesExtrinsics("base", extrinsics).ok());
 
         acquire(1000ns, 0);
@@ -124,6 +142,27 @@ public:
             std::lock_guard<std::mutex> lock(m_mutex);
             m_depth = depth.image.clone();
         }
+        if (m_extraImages)
+        {
+            dinrail::ImageSample& rgb2 = data.images["rgb2"];
+            rgb2.image
+                = cv::Mat(m_height, m_width, CV_8UC3, cv::Scalar((100 + sequence) % 200, 120, 130));
+            rgb2.status = dinrail::ImageState::VALID;
+            rgb2.stamp = data.stamp;
+
+            dinrail::ImageSample& depth2 = data.images["depth2"];
+            depth2.status = depthState;
+            depth2.stamp = data.stamp;
+            if (depthState != dinrail::ImageState::MISSING)
+            {
+                // A different image, with the same pixels without measurement
+                const cv::Mat& depth = data.images["depth"].image;
+                depth2.image = depth + cv::Scalar(7);
+                depth2.image.setTo(0, depth == 0);
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_depth2 = depth2.image.clone();
+            }
+        }
         REQUIRE(m_simulation->setImages(data).ok());
     }
 
@@ -139,6 +178,12 @@ public:
         return m_depth.clone();
     }
 
+    cv::Mat depth2Image()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_depth2.clone();
+    }
+
     yarp::dev::PolyDriver& driver()
     {
         return m_driver;
@@ -147,10 +192,12 @@ public:
 private:
     int m_width;
     int m_height;
+    bool m_extraImages;
     yarp::dev::PolyDriver m_driver;
     dinrail::IMultipleImagesSimulation* m_simulation{nullptr};
     std::mutex m_mutex;
     cv::Mat m_depth;
+    cv::Mat m_depth2;
     std::function<cv::Mat(int)> m_depthGenerator;
 };
 
