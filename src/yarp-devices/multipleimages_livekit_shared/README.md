@@ -251,6 +251,10 @@ See [livekit_camera_nws.xml](../../yarp-tools/dinrail-runner/examples/livekit_ca
 [livekit_camera_nwc_viewer.xml](../../yarp-tools/dinrail-runner/examples/livekit_camera_nwc_viewer.xml)
 for an example of a robot and of a client with a web viewer.
 
+Within a process, the LiveKit devices share the SDK. Closing one device does not shut down the SDK
+while another device is still using it. When dinrail initialized the SDK, it shuts it down after the
+last room and its publishers are released.
+
 ## Building and testing
 
 The LiveKit C++ SDK is not available in conda-forge, so it must be installed separately (for example

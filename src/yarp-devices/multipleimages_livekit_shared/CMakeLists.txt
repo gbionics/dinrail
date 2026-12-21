@@ -7,7 +7,8 @@ find_package(OpenCV 5 REQUIRED COMPONENTS core imgproc)
 find_package(nlohmann_json REQUIRED)
 find_package(OpenSSL REQUIRED)
 
-add_library(dinrail-multipleimages-livekit STATIC
+# All plugins must share the lifetime of the process-wide LiveKit SDK.
+add_library(dinrail-multipleimages-livekit SHARED
     DepthPacking.cpp
     DepthPacking.h
     ImageStreamTransform.cpp
@@ -41,5 +42,7 @@ target_link_libraries(dinrail-multipleimages-livekit
         OpenSSL::Crypto
         YARP::YARP_os
 )
+
+install(TARGETS dinrail-multipleimages-livekit COMPONENT ${YARP_PLUGIN_MASTER})
 
 set_property(TARGET dinrail-multipleimages-livekit PROPERTY FOLDER "Plugins/Device")

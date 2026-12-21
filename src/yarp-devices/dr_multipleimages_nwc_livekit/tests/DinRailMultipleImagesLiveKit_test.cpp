@@ -18,6 +18,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <livekit/livekit.h>
+
 #include <opencv2/core.hpp>
 
 #include <algorithm>
@@ -266,8 +268,19 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::LocalServer", "[.livekit_serve
     REQUIRE(client.getImageIntrinsics("rgb", intrinsics).ok());
     CHECK(intrinsics.cameraMatrix(0, 0) == Catch::Approx(25.0));
 
-    client.close();
-    server.close();
+    REQUIRE(client.close());
+    REQUIRE(client.open(clientConfig));
+    REQUIRE(waitFor(allReceived));
+    REQUIRE(client.close());
+    REQUIRE(server.close());
+
+    // initialize() returns true only if the last device shut down the SDK.
+    const bool initialized = livekit::initialize(livekit::LogLevel::Warn);
+    livekit::shutdown();
+    REQUIRE(initialized);
+
+    REQUIRE(server.open(serverConfig));
+    REQUIRE(server.close());
 }
 
 TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::LossyDepthReport", "[.livekit_lossy_report]")

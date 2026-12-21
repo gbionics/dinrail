@@ -24,11 +24,36 @@ namespace
 
 YARP_LOG_COMPONENT(LIVEKIT_TRANSPORT, "dinrail.devices.multipleimages_livekit.transport")
 
-void initializeSdk()
+class SdkLease
 {
-    static const bool initialized = livekit::initialize(livekit::LogLevel::Warn);
-    (void)initialized;
-}
+public:
+    SdkLease()
+    {
+        std::lock_guard<std::mutex> lock(s_mutex);
+        if (s_users == 0)
+        {
+            s_ownsInitialization = livekit::initialize(livekit::LogLevel::Warn);
+        }
+        ++s_users;
+    }
+
+    SdkLease(const SdkLease&) = delete;
+    SdkLease& operator=(const SdkLease&) = delete;
+
+    ~SdkLease()
+    {
+        std::lock_guard<std::mutex> lock(s_mutex);
+        if (--s_users == 0 && s_ownsInitialization)
+        {
+            livekit::shutdown();
+        }
+    }
+
+private:
+    static inline std::mutex s_mutex;
+    static inline std::size_t s_users{0};
+    static inline bool s_ownsInitialization{false};
+};
 
 std::optional<livekit::VideoCodec> toSdkCodec(VideoCodec codec)
 {
@@ -56,10 +81,12 @@ constexpr const char* kTimestampAttribute = "ts";
 class SdkVideoTrackPublisher final : public IVideoTrackPublisher
 {
 public:
-    SdkVideoTrackPublisher(std::shared_ptr<livekit::VideoSource> source,
+    SdkVideoTrackPublisher(std::shared_ptr<SdkLease> sdk,
+                           std::shared_ptr<livekit::VideoSource> source,
                            std::shared_ptr<livekit::LocalVideoTrack> track,
                            std::weak_ptr<livekit::LocalParticipant> participant)
-        : m_source(std::move(source))
+        : m_sdk(std::move(sdk))
+        , m_source(std::move(source))
         , m_track(std::move(track))
         , m_participant(std::move(participant))
         , m_sid(m_track->sid())
@@ -150,6 +177,7 @@ public:
     }
 
 private:
+    std::shared_ptr<SdkLease> m_sdk;
     std::shared_ptr<livekit::VideoSource> m_source;
     std::shared_ptr<livekit::LocalVideoTrack> m_track;
     std::weak_ptr<livekit::LocalParticipant> m_participant;
@@ -168,10 +196,12 @@ public:
     static constexpr std::size_t kMaxWaiting = 2;
     static constexpr int kThreads = 4;
 
-    SdkByteStreamPublisher(std::shared_ptr<livekit::LocalParticipant> participant,
+    SdkByteStreamPublisher(std::shared_ptr<SdkLease> sdk,
+                           std::shared_ptr<livekit::LocalParticipant> participant,
                            std::string topic,
                            std::string destination)
-        : m_participant(std::move(participant))
+        : m_sdk(std::move(sdk))
+        , m_participant(std::move(participant))
         , m_topic(std::move(topic))
         , m_destination(std::move(destination))
     {
@@ -245,6 +275,7 @@ private:
         }
     }
 
+    std::shared_ptr<SdkLease> m_sdk;
     std::shared_ptr<livekit::LocalParticipant> m_participant;
     std::string m_topic;
     std::string m_destination;
@@ -351,7 +382,7 @@ public:
         disconnect();
         try
         {
-            initializeSdk();
+            auto sdk = std::make_shared<SdkLease>();
             {
                 std::lock_guard<std::mutex> lock(m_eventsMutex);
                 m_events = std::move(events);
@@ -369,6 +400,7 @@ public:
                 return false;
             }
             m_room = std::move(room);
+            m_sdk = std::move(sdk);
             return true;
         } catch (const std::exception& e)
         {
@@ -392,6 +424,7 @@ public:
             yCWarning(LIVEKIT_TRANSPORT) << "Failed to disconnect:" << e.what();
         }
         m_room.reset();
+        m_sdk.reset();
     }
 
     std::string roomName() const override
@@ -440,7 +473,8 @@ public:
             // when the bandwidth estimation is still low.
             options.degradation_preference = livekit::DegradationPreference::MaintainResolution;
             participant->publishTrack(track, options);
-            return std::make_unique<SdkVideoTrackPublisher>(std::move(source),
+            return std::make_unique<SdkVideoTrackPublisher>(m_sdk,
+                                                            std::move(source),
                                                             std::move(track),
                                                             participant);
         } catch (const std::exception& e)
@@ -459,7 +493,10 @@ public:
         {
             return nullptr;
         }
-        return std::make_unique<SdkByteStreamPublisher>(participant, name, destinationIdentity);
+        return std::make_unique<SdkByteStreamPublisher>(m_sdk,
+                                                        participant,
+                                                        name,
+                                                        destinationIdentity);
     }
     void registerRpcHandler(const std::string& method, RpcHandler handler) override
     {
@@ -736,6 +773,7 @@ private:
         }
     }
 
+    std::shared_ptr<SdkLease> m_sdk;
     std::unique_ptr<livekit::Room> m_room;
     std::vector<std::pair<std::string, std::string>> m_videoSubscriptions;
     std::vector<std::pair<std::string, std::shared_ptr<StreamWorker>>> m_streamWorkers;
