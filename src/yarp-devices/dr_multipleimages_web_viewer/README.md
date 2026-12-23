@@ -107,10 +107,11 @@ The device has two parts:
   `GET /api/images` (the images of the camera, polled by the page) and `GET /api/health`;
 * the streaming of the images, that is the one of `dr_multipleimages_nws_livekit`: each browser joins
   the room as a client, asks the images, size and rate that it wants with the RPC of the NWS, and
-  receives tracks only for itself. Images are only read and encoded while there are browsers, and
-  the limits `max_clients` and `max_total_pixel_rate` apply. The depth is sent as a color video, a
-  rendering that the browser can show, and that is lossy: use `dr_multipleimages_nwc_livekit` to
-  receive the measurements.
+  receives tracks only for itself. The page removes images no longer listed by the viewer and sends
+  its request again if the streaming participant rejoins. Images are only read and encoded while
+  there are browsers, and the limits `max_clients` and `max_total_pixel_rate` apply. The depth is sent
+  as a color video, a rendering that the browser can show, and that is lossy: use
+  `dr_multipleimages_nwc_livekit` to receive the measurements.
 
 Tokens are created by the device with the API key and secret of the LiveKit server (JWT, HS256), so
 the secret never leaves it. The token of a browser can only receive tracks (it cannot publish video),

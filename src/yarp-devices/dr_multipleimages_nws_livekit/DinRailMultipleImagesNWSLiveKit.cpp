@@ -440,11 +440,16 @@ void DinRailMultipleImagesNWSLiveKit::publishToClient(Client& client,
     const auto tolerance = std::chrono::round<std::chrono::nanoseconds>(
         std::chrono::duration<double>(m_period / 2.0));
 
-    if (client.lastSent && now - *client.lastSent < client.interval - tolerance)
+    if (client.nextSend && now + tolerance < *client.nextSend)
     {
         return;
     }
-    client.lastSent = now;
+    // Keep the nominal schedule unless at least one full interval was missed.
+    if (!client.nextSend || now - *client.nextSend >= client.interval)
+    {
+        client.nextSend = now;
+    }
+    *client.nextSend += client.interval;
     for (ClientStream& image : client.streams)
     {
         // The images of a group are sent together, so all of them are needed

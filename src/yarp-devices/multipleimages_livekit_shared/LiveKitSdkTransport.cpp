@@ -9,10 +9,12 @@
 #include <yarp/os/LogStream.h>
 
 #include <algorithm>
+#include <charconv>
 #include <condition_variable>
 #include <deque>
 #include <exception>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 
@@ -256,17 +258,12 @@ private:
             }
             try
             {
-                livekit::ByteStreamWriter writer(*m_participant,
-                                                 m_topic,
-                                                 m_topic,
-                                                 {{kTimestampAttribute,
-                                                   std::to_string(message.second)}},
-                                                 "",
-                                                 message.first.size(),
-                                                 "application/octet-stream",
-                                                 {m_destination});
-                writer.write(message.first);
-                writer.close();
+                livekit::SendByteOptions options;
+                options.attributes.emplace(kTimestampAttribute, std::to_string(message.second));
+                options.destination_identities = {m_destination};
+                options.name = m_topic;
+                options.compress = false; // The depth payload is already compressed.
+                m_participant->sendBytes(message.first, m_topic, options);
             } catch (const std::exception& e)
             {
                 yCWarning(LIVEKIT_TRANSPORT)
@@ -310,6 +307,10 @@ public:
         }
         {
             std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_stop)
+            {
+                return;
+            }
             m_queue.push_back(std::move(reader));
         }
         m_condition.notify_one();
@@ -317,9 +318,15 @@ public:
 
     void stop()
     {
+        std::shared_ptr<livekit::ByteStreamReader> reader;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_stop = true;
+            reader = m_activeReader;
+        }
+        if (reader)
+        {
+            reader->close();
         }
         m_condition.notify_all();
         if (m_thread.joinable() && m_thread.get_id() != std::this_thread::get_id())
@@ -343,20 +350,43 @@ private:
                 }
                 reader = std::move(m_queue.front());
                 m_queue.pop_front();
+                m_activeReader = reader;
             }
-            std::vector<std::uint8_t> payload;
-            std::vector<std::uint8_t> chunk;
-            while (reader->readNext(chunk))
+            try
             {
-                payload.insert(payload.end(), chunk.begin(), chunk.end());
-            }
-            std::optional<std::uint64_t> timestamp;
-            const auto attribute = reader->info().attributes.find(kTimestampAttribute);
-            if (attribute != reader->info().attributes.end())
+                const auto payload = reader->readAll();
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    if (m_stop)
+                    {
+                        return;
+                    }
+                }
+                std::optional<std::uint64_t> timestamp;
+                const auto& attributes = reader->info().attributes;
+                if (const auto attribute = attributes.find(kTimestampAttribute);
+                    attribute != attributes.end())
+                {
+                    const std::string& value = attribute->second;
+                    const char* end = value.data() + value.size();
+                    std::uint64_t parsed;
+                    const auto [ptr, error] = std::from_chars(value.data(), end, parsed);
+                    if (error != std::errc{} || ptr != end)
+                    {
+                        throw std::invalid_argument("Invalid byte stream timestamp");
+                    }
+                    timestamp = parsed;
+                }
+                m_handler(payload, timestamp);
+            } catch (const std::exception& e)
             {
-                timestamp = std::stoull(attribute->second);
+                yCWarning(LIVEKIT_TRANSPORT)
+                    << "Discarded a byte stream from" << m_publisher << ":" << e.what();
             }
-            m_handler(payload, timestamp);
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_activeReader.reset();
+            }
         }
     }
 
@@ -365,6 +395,7 @@ private:
     std::mutex m_mutex;
     std::condition_variable m_condition;
     std::deque<std::shared_ptr<livekit::ByteStreamReader>> m_queue;
+    std::shared_ptr<livekit::ByteStreamReader> m_activeReader;
     bool m_stop{false};
     std::thread m_thread;
 };

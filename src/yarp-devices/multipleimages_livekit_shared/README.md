@@ -97,9 +97,9 @@ For example, in a `yarprobotinterface` xml file:
   (with nearest neighbour interpolation for the depth, not to create measurements). The intrinsics
   returned by the client are the ones of the image that it receives. The frame names and the
   extrinsics are the same of the device, but only for the requested images.
-* The server sends all the images of a client together, from the same acquisition, when at least
-  `1/fps` has passed since the last time for that client. It does not read the images while there are
-  no clients.
+* The server sends all the images of a client together, from the same acquisition, on the read cycle
+  closest to each scheduled send. The schedule advances by `1/fps` for that client, and missed sends
+  are not replayed. It does not read the images while there are no clients.
 * The server reads the images at fixed times, with a precise timer.
 * Nothing is published for a client until its request was accepted and the tracks are ready, so
   `getImages()` of the client reports the images as `ImageState::MISSING` until then. After a
@@ -172,7 +172,7 @@ A video codec has 8 bits per sample and it adds noise, so the depth is split in 
 * The depth is quantized with a step that is `step_mm` close to the sensor and grows with the square of
   the distance beyond `range_m`, as the noise of the stereo and structured light sensors does. The
   quantized value is a code up to about 3700 for the default parameters, and 0 is for the pixels without
-  measurement, that are kept.
+  measurement, that are kept. The server rejects settings whose maximum code is outside 256 to 65535.
 * The luma plane of the video has a coarse version of the code. The two chroma planes have the sine
   and the cosine of the position of the code inside a period of a quarter of the codes, for each block of
   2x2 pixels. The phase is much more robust to noise than a sample, so the client finds the period with
@@ -257,7 +257,8 @@ last room and its publishers are released.
 
 ## Building and testing
 
-The LiveKit C++ SDK is not available in conda-forge, so it must be installed separately (for example
+The LiveKit C++ SDK 1.14 or newer is required to cancel stalled byte-stream reads during shutdown.
+It is not available in conda-forge, so it must be installed separately (for example
 from the [prebuilt releases](https://github.com/livekit/client-sdk-cpp/releases)): CMake fails if it is
 not found, so add its prefix to `CMAKE_PREFIX_PATH` or set `LiveKit_DIR` to its `lib/cmake/LiveKit`
 folder. Its shared libraries (`livekit` and `livekit_ffi`) are not copied or installed by dinrail, so

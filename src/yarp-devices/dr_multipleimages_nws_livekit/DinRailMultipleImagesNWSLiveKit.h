@@ -251,7 +251,7 @@ private:
         // All the images are sent together at this rate
         double fps{0.0};
         std::chrono::nanoseconds interval{0};
-        std::optional<std::chrono::steady_clock::time_point> lastSent;
+        std::optional<std::chrono::steady_clock::time_point> nextSend;
         double pixelRate{0.0};
         // Identifies the request, to discard the tracks of one that was replaced or removed
         std::uint64_t generation{0};

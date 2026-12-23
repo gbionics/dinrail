@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <numbers>
 #include <stdexcept>
 
@@ -60,32 +61,43 @@ DepthPacking::DepthPacking(const DepthPackingParams& params, int threads)
         throw std::invalid_argument("The number of threads of the depth packing cannot be "
                                     "negative");
     }
-    if (!(params.rangeMm > 0.0) || !(params.stepMm > 0.0))
+    if (!std::isfinite(params.rangeMm) || params.rangeMm <= 0.0 || !std::isfinite(params.stepMm)
+        || params.stepMm <= 0.0)
     {
-        throw std::invalid_argument("The range and the step of the depth packing must be positive");
+        throw std::invalid_argument("The range and the step of the depth packing must be "
+                                    "finite and positive");
     }
+    constexpr int kMaxDepth = std::numeric_limits<std::uint16_t>::max();
+    const double maxAngle = std::atan2(kMaxDepth, params.rangeMm);
     const double scale = params.rangeMm / params.stepMm;
-    m_maxCode = static_cast<int>(std::lround(scale * std::atan(65535.0 / params.rangeMm)));
-    if (m_maxCode < 256)
+    const double maxCode = std::round(scale * maxAngle);
+    if (!(maxCode <= kMaxDepth))
+    {
+        throw std::invalid_argument("The step of the depth packing is too small for its range");
+    }
+    if (maxCode < 256)
     {
         throw std::invalid_argument("The step of the depth packing is too large for its range");
     }
+    m_maxCode = static_cast<int>(maxCode);
     m_period = m_maxCode / 4;
 
-    m_encodeTable.resize(65536);
+    m_encodeTable.resize(kMaxDepth + 1);
     m_encodeTable[0] = 0;
-    for (int depth = 1; depth < 65536; ++depth)
+    for (int depth = 1; depth <= kMaxDepth; ++depth)
     {
-        const long code = std::lround(scale * std::atan(depth / params.rangeMm));
+        const long code = std::lround(scale * std::atan2(depth, params.rangeMm));
         m_encodeTable[depth] = static_cast<std::uint16_t>(std::clamp<long>(code, 1, m_maxCode));
     }
 
     m_decodeTable.resize(static_cast<std::size_t>(m_maxCode) + 2);
     for (std::size_t code = 0; code < m_decodeTable.size(); ++code)
     {
-        const double angle = std::min(static_cast<double>(code) / scale, 1.5);
-        m_decodeTable[code]
-            = static_cast<float>(std::min(params.rangeMm * std::tan(angle), 65535.0));
+        const double angle = static_cast<double>(code) / scale;
+        m_decodeTable[code] = angle >= maxAngle
+                                  ? static_cast<float>(kMaxDepth)
+                                  : static_cast<float>(std::min(params.rangeMm * std::tan(angle),
+                                                                static_cast<double>(kMaxDepth)));
     }
     m_decodeTable[0] = 0.0F;
 

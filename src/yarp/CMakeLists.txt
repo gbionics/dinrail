@@ -42,6 +42,9 @@ add_library(dinrail::dinrail-yarp-conversions ALIAS dinrail-yarp-conversions)
 
 # IMultipleImages has no YARP equivalent, and it depends on OpenCV
 if(DINRAIL_USES_OPENCV)
+    if(NOT TARGET dinrail::dinrail-camera)
+        find_package(dinrail-camera REQUIRED)
+    endif()
     target_sources(dinrail-yarp-conversions PRIVATE
         dinrail/YarpMultipleImagesAdapters.cpp
         dinrail/YarpMultipleImagesAdapters.h

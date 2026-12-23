@@ -27,11 +27,14 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <future>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <numeric>
 #include <set>
+#include <stdexcept>
 #include <thread>
 
 using namespace std::chrono_literals;
@@ -104,7 +107,7 @@ public:
     }
 
     // Acquire new images after some time, and give the server the possibility to send them.
-    void step(std::chrono::milliseconds elapsed,
+    void step(std::chrono::nanoseconds elapsed,
               dinrail::ImageState depthState = dinrail::ImageState::VALID)
     {
         m_now += elapsed;
@@ -281,6 +284,66 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::LocalServer", "[.livekit_serve
 
     REQUIRE(server.open(serverConfig));
     REQUIRE(server.close());
+}
+
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::ByteStreamFailures", "[.livekit_server]")
+{
+    using namespace dinrail::livekit_transport;
+    constexpr const char* topic = "test_depth_stream";
+    const char* url = std::getenv("LIVEKIT_URL");
+    const char* senderToken = std::getenv("LIVEKIT_SERVER_TOKEN");
+    const char* senderIdentity = std::getenv("LIVEKIT_SERVER_IDENTITY");
+    const char* receiverToken = std::getenv("LIVEKIT_CLIENT_TOKEN");
+    REQUIRE(url);
+    REQUIRE(senderToken);
+    REQUIRE(senderIdentity);
+    REQUIRE(receiverToken);
+
+    std::atomic<int> delivered{0};
+    std::atomic<bool> receivedValid{false};
+    auto receiver = createSdkRoom();
+    REQUIRE(receiver->connect(url, receiverToken, {}));
+    receiver->subscribeData(senderIdentity, topic, [&](const auto& payload, auto timestamp) {
+        if (payload == std::vector<std::uint8_t>{2})
+        {
+            throw std::runtime_error("Test delivery failure");
+        }
+        ++delivered;
+        if (payload == std::vector<std::uint8_t>{3} && timestamp == 42)
+        {
+            receivedValid = true;
+        }
+    });
+
+    livekit::Room sender;
+    REQUIRE(sender.connect(url, senderToken, {}));
+    const auto participant = sender.localParticipant().lock();
+    REQUIRE(participant);
+    livekit::StreamByteOptions options;
+    options.destination_identities = {receiver->localIdentity()};
+    auto interrupted = participant->streamBytes(topic, options);
+    interrupted->write(std::vector<std::uint8_t>{1});
+    interrupted->close("test interruption");
+
+    livekit::SendByteOptions message;
+    message.destination_identities = options.destination_identities;
+    message.attributes["ts"] = "42invalid";
+    participant->sendBytes({1}, topic, message);
+    message.attributes["ts"] = "42";
+    participant->sendBytes({2}, topic, message);
+    participant->sendBytes({3}, topic, message);
+    REQUIRE(waitFor([&] { return receivedValid.load(); }));
+    CHECK(delivered.load() == 1);
+
+    auto stalled = participant->streamBytes(topic, options);
+    stalled->write(std::vector<std::uint8_t>{1});
+    std::this_thread::sleep_for(100ms);
+    auto unsubscribe = std::async(std::launch::async, [&] { receiver->unsubscribeAll(); });
+    const auto stopped = unsubscribe.wait_for(2s);
+    stalled->close();
+    unsubscribe.get();
+    CHECK(stopped == std::future_status::ready);
+    CHECK(delivered.load() == 1);
 }
 
 TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::LossyDepthReport", "[.livekit_lossy_report]")
@@ -1075,6 +1138,35 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::PacedDepth", "[yarp::dev]")
     }));
 }
 
+TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::DepthSendSchedule", "[yarp::dev]")
+{
+    Setup setup;
+    auto client = setup.openClient("client_a", "(fps 25) (images (depth))");
+    REQUIRE(client);
+
+    dinrail::MultipleImagesData data;
+    constexpr auto serverPeriod = 33333333ns;
+    int sent = 0;
+    for (int cycle = 0; cycle < 30; ++cycle)
+    {
+        setup.step(cycle == 0 ? 0ns : serverPeriod);
+        REQUIRE(client->getImages(data).ok());
+        sent += data.stamp.sequenceNumber == setup.sequence();
+    }
+    CHECK(sent == 25);
+
+    setup.step(2s);
+    REQUIRE(client->getImages(data).ok());
+    const auto resumed = setup.sequence();
+    CHECK(data.stamp.sequenceNumber == resumed);
+    setup.step(10ms);
+    REQUIRE(client->getImages(data).ok());
+    CHECK(data.stamp.sequenceNumber == resumed);
+    setup.step(serverPeriod);
+    REQUIRE(client->getImages(data).ok());
+    CHECK(data.stamp.sequenceNumber == setup.sequence());
+}
+
 TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::BrowserLikeClient", "[yarp::dev]")
 {
     using namespace dinrail::multipleimages_livekit;
@@ -1222,8 +1314,27 @@ TEST_CASE("dev::DinRailMultipleImagesLiveKitTest::DepthPacking", "[yarp::dev]")
         CHECK_THROWS(DepthPacking(DepthPackingParams{5000.0, 0.0}));
         CHECK_THROWS(DepthPacking(DepthPackingParams{0.0, 2.0}));
         CHECK_THROWS(DepthPacking(DepthPackingParams{5000.0, 200.0}));
+        CHECK_THROWS(DepthPacking(DepthPackingParams{5000.0, 0.01}));
+        CHECK_THROWS(DepthPacking(DepthPackingParams{5000.0, std::numeric_limits<double>::min()}));
         CHECK_NOTHROW(DepthPacking(DepthPackingParams{5000.0, 1.0}));
         CHECK_THROWS(DepthPacking(DepthPackingParams{}, -1));
+    }
+
+    SECTION("The largest code must fit in the encode table")
+    {
+        const double range = 5000.0;
+        const double scaledAngle = range * std::atan2(65535.0, range);
+        const DepthPacking atLimit(DepthPackingParams{range, scaledAngle / 65535.0});
+        CHECK(atLimit.encode(65535) == 65535);
+        CHECK_THROWS(DepthPacking(DepthPackingParams{range, scaledAngle / 65536.0}));
+    }
+
+    SECTION("Large depths are not clipped to a fixed angle")
+    {
+        const DepthPacking shortRange(DepthPackingParams{1000.0, 2.0});
+        CHECK(shortRange.decode(shortRange.encode(30000)) == Catch::Approx(30000).margin(2000));
+        CHECK(shortRange.decode(shortRange.encode(65535)) == Catch::Approx(65535).margin(5000));
+        CHECK(shortRange.decode(shortRange.maxCode() + 1) <= 65535.0);
     }
 
     SECTION("The number of threads does not change the result")

@@ -22,8 +22,10 @@ const elements = {
 const cameras = new Map(); // image name -> camera card
 let session = null;
 let room = null;
+let sourceAttached = false;
 let maxFps = 30;
 let lastRequestKey = null;
+let requestGeneration = 0;
 let requestBusy = false;
 let requestPending = false;
 let controlsInitialized = false;
@@ -255,10 +257,19 @@ async function poll() {
       initializeControls(data);
       controlsInitialized = true;
     }
+    const names = new Set(data.images.map((image) => image.name));
+    for (const [name, camera] of cameras) {
+      if (names.has(name)) continue;
+      if (camera.track) camera.track.detach(camera.playback.video);
+      camera.section.remove();
+      cameras.delete(name);
+    }
     for (const image of data.images) {
       updateCamera(cameras.get(image.name) || createCamera(image.name), image);
     }
-    if (!data.attached) {
+    sourceAttached = data.attached;
+    if (!sourceAttached) {
+      invalidateStreamRequest();
       setMessage("No camera is attached to the viewer.");
     } else if (data.images.length === 0) {
       setMessage("The camera has no images.");
@@ -299,8 +310,17 @@ function buildRequest() {
   return { version: PROTOCOL_VERSION, fps, images };
 }
 
+function invalidateStreamRequest() {
+  lastRequestKey = null;
+  ++requestGeneration;
+}
+
 async function syncStream() {
-  if (!room || !session || room.state !== "connected") return;
+  if (!sourceAttached || !room || !session || room.state !== "connected") return;
+  if (requestBusy) {
+    requestPending = true;
+    return;
+  }
   const request = buildRequest();
   const key = JSON.stringify(request);
   if (key === lastRequestKey) return;
@@ -308,11 +328,7 @@ async function syncStream() {
     lastRequestKey = key;
     return;
   }
-  if (requestBusy) {
-    requestPending = true;
-    return;
-  }
-
+  const generation = requestGeneration;
   requestBusy = true;
   try {
     const payload = await room.localParticipant.performRpc({
@@ -321,6 +337,7 @@ async function syncStream() {
       payload: key,
       responseTimeout: 10000,
     });
+    if (generation !== requestGeneration) return;
     const reply = JSON.parse(payload);
     if (reply.status === 0) {
       lastRequestKey = key;
@@ -331,6 +348,7 @@ async function syncStream() {
       setMessage("The robot rejected the request: " + (reply.message || "error " + reply.status));
     }
   } catch (error) {
+    if (generation !== requestGeneration) return;
     lastRequestKey = null;
     setMessage("Cannot configure the images: " + (error.message || error));
   } finally {
@@ -432,24 +450,29 @@ async function connect() {
     room.on(LivekitClient.RoomEvent.TrackPublished, subscribeIfMine);
     room.on(LivekitClient.RoomEvent.TrackSubscribed, onTrackSubscribed);
     room.on(LivekitClient.RoomEvent.TrackUnsubscribed, onTrackUnsubscribed);
+    room.on(LivekitClient.RoomEvent.ParticipantConnected, (participant) => {
+      if (participant.identity !== session.server_identity) return;
+      invalidateStreamRequest();
+      syncStream();
+    });
     room.on(LivekitClient.RoomEvent.Reconnecting, () => setStatus("Reconnecting...", "error"));
     room.on(LivekitClient.RoomEvent.Reconnected, () => {
       setStatus("Connected", "ok");
-      lastRequestKey = null;
+      invalidateStreamRequest();
       syncStream();
     });
     room.on(LivekitClient.RoomEvent.Disconnected, () => {
       setStatus("Disconnected", "error");
       for (const camera of cameras.values()) showPlaceholder(camera, "Disconnected");
       room = null;
-      lastRequestKey = null;
+      invalidateStreamRequest();
       setTimeout(connect, RECONNECT_PERIOD_MS);
     });
 
     // Nothing is received until this browser asks for it with its request
     await room.connect(session.server_url, session.participant_token, { autoSubscribe: false });
     setStatus("Connected", "ok");
-    lastRequestKey = null;
+    invalidateStreamRequest();
     syncStream();
   } catch (error) {
     setStatus("Cannot connect", "error");
