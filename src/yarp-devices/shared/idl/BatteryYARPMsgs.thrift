@@ -18,7 +18,14 @@ struct BatteryYARPInfo
   2: string info;
 }
 
+struct BatteryYARPStatus
+{
+  1: i32 status_code = 14;
+  2: i32 battery_status = 4;
+}
+
 service BatteryYARPRPC
 {
   BatteryYARPInfo getBatteryInfo();
+  BatteryYARPStatus getBatteryStatus();
 }

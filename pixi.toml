@@ -47,7 +47,7 @@ ycm-cmake-modules = "*"
 libsharedlibpp = "*"
 cli11 = "*"
 spdlog = "*"
-libyarp = "*"
+libyarp = "3.12.*"
 
 [activation.env]
 CMAKE_C_COMPILER_LAUNCHER = "ccache"

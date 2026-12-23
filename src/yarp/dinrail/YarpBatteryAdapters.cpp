@@ -11,6 +11,48 @@
 namespace dinrail
 {
 
+Status InterfaceAdapter<dinrail::IBattery, dinrail::IBattery>::getBatteryVoltage(double& voltage)
+{
+    return source().getBatteryVoltage(voltage);
+}
+
+Status InterfaceAdapter<dinrail::IBattery, dinrail::IBattery>::getBatteryCurrent(double& current)
+{
+    return source().getBatteryCurrent(current);
+}
+
+Status InterfaceAdapter<dinrail::IBattery, dinrail::IBattery>::getBatteryCharge(double& charge)
+{
+    return source().getBatteryCharge(charge);
+}
+
+Status InterfaceAdapter<dinrail::IBattery, dinrail::IBattery>::getBatteryStatus(BatteryStatus& status)
+{
+    return source().getBatteryStatus(status);
+}
+
+Status InterfaceAdapter<dinrail::IBattery, dinrail::IBattery>::getBatteryTemperature(double& temperature)
+{
+    return source().getBatteryTemperature(temperature);
+}
+
+Status InterfaceAdapter<dinrail::IBattery, dinrail::IBattery>::getBatteryInfo(std::string& info)
+{
+    return source().getBatteryInfo(info);
+}
+
+Status InterfaceAdapter<dinrail::IBattery, dinrail::IBattery>::getBatteryCellsVoltage(
+    VectorProxy<double>::Ref cells)
+{
+    return source().getBatteryCellsVoltage(cells);
+}
+
+Status InterfaceAdapter<dinrail::IBattery, dinrail::IBattery>::getBatteryLatestEvents(
+    VectorProxy<BatteryEvent>::Ref events)
+{
+    return source().getBatteryLatestEvents(events);
+}
+
 yarp::dev::ReturnValue
 InterfaceAdapter<yarp::dev::IBattery, dinrail::IBattery>::getBatteryVoltage(double& voltage)
 {

@@ -24,7 +24,7 @@
  * data:o: [voltage, current, charge, temperature, [cell voltages]].
  * Charge is rounded to the nearest integer percentage; failed samples are skipped.
  * events:o: BatteryYARPEvents with status, timestamps, and uint32 codes encoded as int64.
- * rpc:i: BatteryYARPRPC with an on-demand getBatteryInfo operation.
+ * rpc:i: BatteryYARPRPC with on-demand battery info and status operations.
  * The envelope contains the publication time, not the measurement time.
  */
 class DrBatteryNwsYarp final : public yarp::dev::DeviceDriver,
@@ -50,6 +50,7 @@ public:
     dinrail::Status getBatteryTemperature(double& temperature) override;
     dinrail::Status getBatteryInfo(std::string& batteryInfo) override;
     dinrail::BatteryYARPInfo getBatteryInfo() override;
+    dinrail::BatteryYARPStatus getBatteryStatus() override;
     dinrail::Status getBatteryCellsVoltage(dinrail::VectorProxy<double>::Ref cellVoltages) override;
     dinrail::Status
     getBatteryLatestEvents(dinrail::VectorProxy<dinrail::BatteryEvent>::Ref events) override;

@@ -186,6 +186,19 @@ dinrail::BatteryYARPInfo DrBatteryNwsYarp::getBatteryInfo()
     return reply;
 }
 
+dinrail::BatteryYARPStatus DrBatteryNwsYarp::getBatteryStatus()
+{
+    dinrail::BatteryYARPStatus reply;
+    dinrail::BatteryStatus value{};
+    const auto status = getBatteryStatus(value);
+    reply.status_code = static_cast<std::int32_t>(status.code());
+    if (status.ok())
+    {
+        reply.battery_status = static_cast<std::int32_t>(value);
+    }
+    return reply;
+}
+
 dinrail::Status
 DrBatteryNwsYarp::getBatteryCellsVoltage(dinrail::VectorProxy<double>::Ref cellVoltages)
 {

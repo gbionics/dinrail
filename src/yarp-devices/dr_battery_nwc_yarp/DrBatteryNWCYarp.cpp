@@ -269,9 +269,22 @@ dinrail::Status DrBatteryNwcYarp::getBatteryCharge(double& charge)
     return status;
 }
 
-dinrail::Status DrBatteryNwcYarp::getBatteryStatus(dinrail::BatteryStatus&)
+dinrail::Status DrBatteryNwcYarp::getBatteryStatus(dinrail::BatteryStatus& batteryStatus)
 {
-    return dinrail::Status(dinrail::StatusCode::Unimplemented);
+    std::lock_guard<std::mutex> lock(m_rpcMutex);
+    const auto reply = m_rpc.getBatteryStatus();
+    const auto status = fromWire(reply.status_code);
+    if (status.ok())
+    {
+        if (reply.battery_status < static_cast<int>(dinrail::BatteryStatus::OkStandby)
+            || reply.battery_status > static_cast<int>(dinrail::BatteryStatus::CriticalWarning))
+        {
+            yCError(BATTERY_NWC) << "Invalid battery status received:" << reply.battery_status;
+            return dinrail::Status(dinrail::StatusCode::DataLoss);
+        }
+        batteryStatus = static_cast<dinrail::BatteryStatus>(reply.battery_status);
+    }
+    return status;
 }
 
 dinrail::Status DrBatteryNwcYarp::getBatteryTemperature(double& temperature)

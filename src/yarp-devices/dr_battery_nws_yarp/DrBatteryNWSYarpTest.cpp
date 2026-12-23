@@ -232,6 +232,8 @@ TEST_CASE("Battery NWS forwards and streams every battery field", "[yarp][batter
     const auto detachedInfo = rpc.getBatteryInfo();
     REQUIRE(detachedInfo.status_code == static_cast<int>(dinrail::StatusCode::FailedPrecondition));
     REQUIRE(detachedInfo.info.empty());
+    REQUIRE(rpc.getBatteryStatus().status_code
+            == static_cast<int>(dinrail::StatusCode::FailedPrecondition));
     REQUIRE_FALSE(wrapper.attach(nullptr));
     REQUIRE(yarp::os::Network::connect("/test/battery/data:o", "/test/battery/reader:i"));
     REQUIRE(yarp::os::Network::connect("/test/battery/events:o", "/test/battery/events/reader:i"));
@@ -255,6 +257,9 @@ TEST_CASE("Battery NWS forwards and streams every battery field", "[yarp][batter
     const auto info = rpc.getBatteryInfo();
     REQUIRE(info.status_code == static_cast<int>(dinrail::StatusCode::Ok));
     REQUIRE(info.info == "Test battery");
+    const auto status = rpc.getBatteryStatus();
+    REQUIRE(status.status_code == static_cast<int>(dinrail::StatusCode::Ok));
+    REQUIRE(status.battery_status == static_cast<int>(dinrail::BatteryStatus::OkInUse));
     REQUIRE(implementation->infoRequests.load() == 1);
 
     const auto* cells = snapshot.get(4).asList();

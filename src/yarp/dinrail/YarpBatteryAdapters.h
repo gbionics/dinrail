@@ -11,6 +11,23 @@
 namespace dinrail
 {
 template <>
+class InterfaceAdapter<dinrail::IBattery, dinrail::IBattery>
+    : public InterfaceAdapterBase<dinrail::IBattery, dinrail::IBattery>
+{
+public:
+    using InterfaceAdapterBase::InterfaceAdapterBase;
+
+    Status getBatteryVoltage(double& voltage) override;
+    Status getBatteryCurrent(double& current) override;
+    Status getBatteryCharge(double& charge) override;
+    Status getBatteryStatus(BatteryStatus& status) override;
+    Status getBatteryTemperature(double& temperature) override;
+    Status getBatteryInfo(std::string& batteryInfo) override;
+    Status getBatteryCellsVoltage(VectorProxy<double>::Ref cellVoltages) override;
+    Status getBatteryLatestEvents(VectorProxy<BatteryEvent>::Ref events) override;
+};
+
+template <>
 class InterfaceAdapter<yarp::dev::IBattery, dinrail::IBattery>
     : public InterfaceAdapterBase<yarp::dev::IBattery, dinrail::IBattery>
 {

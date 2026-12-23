@@ -25,8 +25,7 @@
  *
  * Connects to the ports opened by `dr_battery_nws_yarp`.
  * Voltage, current, charge, temperature, and cell voltages are read from the `data:o` stream.
- * Latest events are read from the `events:o` stream. Battery info is requested over RPC.
- * The server does not publish the battery status, so getBatteryStatus returns Unimplemented.
+ * Latest events are read from the `events:o` stream. Battery info and status are requested over RPC.
  * Getters return Unavailable before the first message is received, and DeadlineExceeded
  * when the last message is older than `timeout`.
  *

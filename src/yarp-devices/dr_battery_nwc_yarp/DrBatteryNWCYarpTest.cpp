@@ -182,7 +182,8 @@ TEST_CASE("Battery NWC reads measurements, cells, events and info from the batte
     REQUIRE(client.getBatteryTemperature(temperature).ok());
     REQUIRE(temperature == 24.0);
     dinrail::BatteryStatus status = dinrail::BatteryStatus::GeneralError;
-    REQUIRE(client.getBatteryStatus(status).code() == dinrail::StatusCode::Unimplemented);
+    REQUIRE(client.getBatteryStatus(status).ok());
+    REQUIRE(status == dinrail::BatteryStatus::OkInUse);
 
     std::vector<double> cells;
     REQUIRE(client.getBatteryCellsVoltage(cells).ok());
@@ -201,6 +202,8 @@ TEST_CASE("Battery NWC reads measurements, cells, events and info from the batte
     REQUIRE(info == "Test battery");
 
     REQUIRE(server.detach());
+    REQUIRE(client.getBatteryStatus(status).code() == dinrail::StatusCode::FailedPrecondition);
+    REQUIRE(status == dinrail::BatteryStatus::OkInUse);
     REQUIRE(waitUntil([&] {
         return !hasVoltage(client)
                && client.getBatteryVoltage(voltage).code() == dinrail::StatusCode::DeadlineExceeded;
