@@ -7,6 +7,7 @@ add_subdirectory(core)
 if(DINRAIL_USES_OPENCV)
     # Interfaces that depend on OpenCV, kept separate from the core library.
     add_subdirectory(camera)
+    add_subdirectory(camera-devices)
 endif()
 
 # Add device plugins.

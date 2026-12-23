@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE robot PUBLIC "-//YARP//DTD yarprobotinterface 3.1//EN" "http://www.yarp.it/DTD/yarprobotinterfaceV3.1.dtd">
+<!--
+  Robot side: a fake camera streamed with LiveKit (WebRTC) to the clients that ask for its images.
+  Requires dinrail built with DINRAIL_USES_LIVEKIT and a LiveKit server, for example
+  `livekit-server --dev`. Without `token`, `api_key` and `api_secret`, the device creates its token
+  with the credentials of `livekit-server --dev`, and only if the server is on this machine.
+
+  Run it together with livekit_camera_nwc_viewer.xml, on this or on another computer. For
+  another computer, set `url` here and in the other file to the address of the LiveKit server.
+  To stream a real camera, replace the camera device.
+-->
+<robot name="dinrail-runner-livekit-camera-nws"
+    build="0"
+    portprefix="/livekit-camera-nws"
+    prefix="livekit-camera-nws"
+    xmlns:xi="http://www.w3.org/2001/XInclude">
+<devices>
+    <device name="camera" type="dr_camera_fake">
+        <param name="width">1280</param>
+        <param name="height">720</param>
+        <param name="test_pattern">true</param>
+        <!-- Two images for each format, so that a client can request them as a group, see
+             livekit_camera_nwc_viewer.xml. For a single rgb and depth camera, remove this group
+             to get the default images, named rgb and depth -->
+        <group name="images">
+            <group name="left"><param name="format">bgr8</param></group>
+            <group name="right"><param name="format">bgr8</param></group>
+            <group name="depth_left"><param name="format">depth16</param></group>
+            <group name="depth_right"><param name="format">depth16</param></group>
+        </group>
+    </device>
+
+    <device name="camera_nws" type="dr_multipleimages_nws_livekit">
+        <param name="url">ws://127.0.0.1:7880</param>
+        <param name="room_name">dinrail</param>
+        <!-- Identity of the server, that the clients use as server_identity -->
+        <param name="identity">robot</param>
+        <!-- Maximum rate of the images, and the highest that a client can request -->
+        <param name="fps">30</param>
+
+        <action phase="startup" level="5" type="attach">
+            <param name="device">camera</param>
+        </action>
+
+        <action phase="shutdown" level="5" type="detach" />
+    </device>
+</devices>
+</robot>

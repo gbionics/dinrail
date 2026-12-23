@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE robot PUBLIC "-//YARP//DTD yarprobotinterface 3.1//EN" "http://www.yarp.it/DTD/yarprobotinterfaceV3.1.dtd">
+<!--
+  Client side: receives the images of the robot of livekit_camera_nws.xml with
+  dr_multipleimages_nwc_livekit, and shows them in a web browser with dr_multipleimages_web_viewer
+  attached to the client. Open http://localhost:8080 in a browser.
+
+  The client requests only the images, size and rate listed below, and the viewer can only show them.
+  The server, the client and the viewer join the same room, so they need different identities.
+  Start livekit_camera_nws.xml before this file.
+
+  The images with the same `group` are sent by the server as a single image (stacked vertically if they
+  have the same width, side by side if they have the same height) and separated by the client, so
+  they never lose their synchronization. They must have the same format and encoding. To compare, remove the
+  `group` parameters: each image is then sent on its own track.
+-->
+<robot name="dinrail-runner-livekit-camera-nwc-viewer"
+    build="0"
+    portprefix="/livekit-camera-nwc-viewer"
+    prefix="livekit-camera-nwc-viewer"
+    xmlns:xi="http://www.w3.org/2001/XInclude">
+<devices>
+    <device name="camera_nwc" type="dr_multipleimages_nwc_livekit">
+        <param name="url">ws://127.0.0.1:7880</param>
+        <param name="room_name">dinrail</param>
+        <param name="identity">camera-client</param>
+        <param name="server_identity">robot</param>
+        <!-- Rate of all the images, they are sent together so that they are synchronized.
+             Optional: without it, the maximum rate of the server is used -->
+        <!-- <param name="fps">10</param> -->
+        <group name="images">
+            <!-- Sent together in a single video of 640x720 -->
+            <group name="left">
+                <param name="width">1280</param>
+                <param name="height">720</param>
+                <param name="group">stereo</param>
+            </group>
+            <group name="right">
+                <param name="width">1280</param>
+                <param name="height">720</param>
+                <param name="group">stereo</param>
+            </group>
+            <!-- Sent together in a single video of 640x720. Optional: send the depth as a video,
+                 smaller but approximated (even size only). The default is lossless, that is also
+                 sent as a single message if the images are in a group -->
+            <group name="depth_left">
+                <param name="width">640</param>
+                <param name="height">360</param>
+                <param name="encoding">lossy</param>
+                <param name="group">stereo_depth</param>
+            </group>
+            <group name="depth_right">
+                <param name="width">640</param>
+                <param name="height">360</param>
+                <param name="encoding">lossy</param>
+                <param name="group">stereo_depth</param>
+            </group>
+        </group>
+    </device>
+
+    <device name="web_viewer" type="dr_multipleimages_web_viewer">
+        <param name="url">ws://127.0.0.1:7880</param>
+        <param name="room_name">dinrail</param>
+        <param name="server_identity">web-viewer</param>
+        <param name="port">8080</param>
+        <!-- Use 0.0.0.0 to open the page from another computer, there is no authentication -->
+        <param name="bind_address">127.0.0.1</param>
+        <!-- Maximum rate of the images, and the highest that a browser can request -->
+        <param name="fps">30</param>
+
+        <action phase="startup" level="5" type="attach">
+            <param name="device">camera_nwc</param>
+        </action>
+
+        <action phase="shutdown" level="5" type="detach" />
+    </device>
+</devices>
+</robot>

@@ -35,3 +35,24 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/DinrailAddYarpDevice.cmake)
 add_subdirectory(dr_battery_fake)
 add_subdirectory(dr_controlboard_fake)
 add_subdirectory(dr_multiplenalogsensors_fake)
+
+if(DINRAIL_USES_OPENCV)
+    # The camera devices depend on OpenCV
+    add_subdirectory(dr_camera_fake)
+endif()
+
+if(DINRAIL_USES_LIVEKIT)
+    # Devices that stream dinrail::IMultipleImages through LiveKit.
+    # The LiveKit C++ SDK is not available as a conda package: install it (see
+    # https://github.com/livekit/client-sdk-cpp/releases) and add its prefix to CMAKE_PREFIX_PATH,
+    # or set LiveKit_DIR to its lib/cmake/LiveKit folder.
+    find_package(LiveKit 1.14 CONFIG REQUIRED)
+    if(BUILD_TESTING AND NOT TARGET dinrail-device-dr_camera_fake)
+        add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../camera-devices/fake/dr_camera_fake
+                         ${CMAKE_CURRENT_BINARY_DIR}/native_dr_camera_fake)
+    endif()
+    add_subdirectory(multipleimages_livekit_shared)
+    add_subdirectory(dr_multipleimages_nws_livekit)
+    add_subdirectory(dr_multipleimages_nwc_livekit)
+    add_subdirectory(dr_multipleimages_web_viewer)
+endif()
